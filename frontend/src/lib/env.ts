@@ -5,7 +5,6 @@ export interface RawFrontendEnv {
   VITE_API_BASE_URL?: string;
   VITE_DEFAULT_FLAVOR?: string;
   VITE_DEFAULT_ACCENT?: string;
-  VITE_DEV_PROXY_TARGET?: string;
 }
 
 export interface FrontendEnv {

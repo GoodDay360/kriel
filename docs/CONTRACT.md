@@ -30,8 +30,8 @@ Backend `backend/.env` keys: `KRIEL_SERVER_HOST`, `KRIEL_SERVER_PORT`, `KRIEL_DA
 `KRIEL_LOG_RETENTION`, `KRIEL_LOG_LEVEL`, `KRIEL_ADMIN_USER`, `KRIEL_ADMIN_PASSWORD`.
 (`KRIEL_ENV_FILE` is the only pre-config variable, used to locate the file.)
 
-Frontend `frontend/.env` keys: `VITE_API_BASE_URL`, `VITE_DEFAULT_FLAVOR`, `VITE_DEFAULT_ACCENT`,
-`VITE_DEV_PROXY_TARGET`. Empty API base = same origin as the page.
+Frontend `frontend/.env` keys: `VITE_API_BASE_URL`, `VITE_DEFAULT_FLAVOR`, `VITE_DEFAULT_ACCENT`.
+Empty API base = same origin as the page. (Vite's dev proxy always targets http://127.0.0.1:8080; no env var.)
 
 ## Errors
 

@@ -1298,7 +1298,7 @@ dependencies = [
 
 [[package]]
 name = "kriel"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "aes-gcm 0.10.3",
  "argon2",
@@ -1345,7 +1345,7 @@ dependencies = [
 
 [[package]]
 name = "kriel-testapp"
-version = "0.2.6"
+version = "0.2.7"
 
 [[package]]
 name = "lazy_static"

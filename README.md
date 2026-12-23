@@ -283,7 +283,6 @@ Frontend variables (build time only, all public - never put secrets in them):
 | `VITE_API_BASE_URL` | empty | Base URL of the Kriel API. Empty = same origin as the page (embedded frontend or same-origin reverse proxy). Set to a full URL such as `https://api.example.com` for mode 2. |
 | `VITE_DEFAULT_FLAVOR` | `auto` | Default Catppuccin flavor (`auto`, `latte`, `frappe`, `macchiato`, `mocha`). |
 | `VITE_DEFAULT_ACCENT` | `mauve` | Default accent color (one of the Catppuccin accent names). |
-| `VITE_DEV_PROXY_TARGET` | `http://127.0.0.1:8080` | Dev-server only: where Vite proxies `/api` during `npm run dev`. Not used in production builds. |
 
 Each app can also have its own environment variables and a `.env` file in its data folder - see [App environment variables and secrets](#app-environment-variables-and-secrets).
 
@@ -750,13 +749,13 @@ npm run build
 cd backend
 cargo run
 
-# Terminal 2: frontend dev server with HMR (proxies /api to VITE_DEV_PROXY_TARGET, default http://127.0.0.1:8080)
+# Terminal 2: frontend dev server with HMR (proxies /api to http://127.0.0.1:8080)
 cd frontend
 npm run dev
 # open http://127.0.0.1:5173
 ```
 
-A release build (`cargo build --release --locked --bin kriel`) resolves `.env` next to the binary; debug binaries prefer `backend/.env` from the current directory. The Vite dev server proxies `/api` (REST and SSE) to `http://127.0.0.1:8080` unless `VITE_DEV_PROXY_TARGET` overrides it. Frontend runtime config is read only through `src/lib/env.ts`; `import.meta.env` must not be used elsewhere.
+A release build (`cargo build --release --locked --bin kriel`) resolves `.env` next to the binary; debug binaries prefer `backend/.env` from the current directory. The Vite dev server proxies `/api` (REST and SSE) to `http://127.0.0.1:8080` (fixed dev default). Frontend runtime config is read only through `src/lib/env.ts`; `import.meta.env` must not be used elsewhere.
 
 ### Tests and template checks
 

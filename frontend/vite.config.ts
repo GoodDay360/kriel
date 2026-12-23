@@ -1,17 +1,14 @@
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig } from "vite";
 import solid from "vite-plugin-solid";
 import tailwindcss from "@tailwindcss/vite";
 import webfontDownload from "vite-plugin-webfont-dl";
 
-export default defineConfig(({ mode }) => {
-  // loadEnv is only used here (outside src) for the dev proxy target.
-  // The app itself reads env exclusively through src/lib/env.ts.
-  const fileEnv = loadEnv(mode, process.cwd(), "VITE_");
-  const proxyTarget = fileEnv.VITE_DEV_PROXY_TARGET || "http://127.0.0.1:8080";
-
+export default defineConfig(() => {
+  // Dev/preview server only: proxy /api (REST + SSE) to the local Kriel backend.
+  // Production reads the API origin from VITE_API_BASE_URL via src/lib/env.ts.
   const proxy = {
     "/api": {
-      target: proxyTarget,
+      target: "http://127.0.0.1:8080",
       changeOrigin: true,
       // Required for SSE streaming through the dev proxy.
       configure: () => {},
