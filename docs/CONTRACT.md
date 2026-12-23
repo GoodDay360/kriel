@@ -83,7 +83,8 @@ Meta {
     public_range_command: string, other_commands: [{name: string, command: string}],
     dashboard_note: string
   },
-  env_file_path: string
+  env_file_path: string,
+  data_dir: string      // KRIEL_DATA_DIR; host disk metrics track the filesystem containing this path
 }
 ```
 

@@ -7,6 +7,7 @@ import { errorMessage } from "../../lib/api";
 import { UPlotChart } from "../../components/UPlotChart";
 import { Card, EmptyState, ErrorBox, Skeleton } from "../../components/ui";
 import { themeState } from "../../lib/themeRuntime";
+import { meta } from "../../lib/session";
 import { formatBytes, formatNumber } from "../../lib/format";
 
 const RANGES: { id: MetricRange; label: string }[] = [
@@ -197,11 +198,14 @@ export function MetricsTab(props: { app: AppDetail }): any {
               <span class="section-label">Host CPU</span>
               <span class="mono font-semibold text-[16px]">{hostLatest() ? `${hostLatest()!.cpu_pct.toFixed(1)}%` : "—"}</span>
             </div>
-            <div class="metric-tile">
-              <span class="section-label">Host disk</span>
+            <div class="metric-tile" title={meta()?.data_dir ? `Filesystem containing KRIEL_DATA_DIR: ${meta()!.data_dir}` : undefined}>
+              <span class="section-label">Data disk</span>
               <span class="mono font-semibold text-[16px]">
                 {hostLatest() ? formatBytes(hostLatest()!.disk_used_bytes) : "—"}
               </span>
+              <Show when={hostLatest()}>
+                <span class="hint text-[11px] truncate">of {formatBytes(hostLatest()!.disk_total_bytes)}</span>
+              </Show>
             </div>
           </div>
 

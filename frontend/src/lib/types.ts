@@ -69,6 +69,7 @@ export interface Meta {
   defaults: MetaDefaults;
   firewall: FirewallInfo;
   env_file_path: string;
+  data_dir: string;
 }
 
 export interface Health {

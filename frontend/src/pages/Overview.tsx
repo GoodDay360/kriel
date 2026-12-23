@@ -6,6 +6,7 @@ import { errorMessage } from "../lib/api";
 import { confirmDialog } from "../lib/confirm";
 import { toast, toastError } from "../lib/toast";
 import { liveHost, streamConnected } from "../lib/live";
+import { meta } from "../lib/session";
 import { navigate } from "../lib/location";
 import { Link } from "../components/Link";
 import { Icon } from "../components/icons";
@@ -37,8 +38,8 @@ function HostTiles(): any {
     }
   });
 
-  const Tile = (props: { label: string; value: string; sub?: string; icon?: any; children?: any; tone?: string }) => (
-    <div class="metric-tile">
+  const Tile = (props: { label: string; value: string; sub?: string; icon?: any; children?: any; tone?: string; title?: string }) => (
+    <div class="metric-tile" title={props.title}>
       <div class="flex items-center justify-between gap-2">
         <span class="section-label">{props.label}</span>
         <Show when={props.icon}>
@@ -80,9 +81,10 @@ function HostTiles(): any {
         </div>
       </Tile>
       <Tile
-        label="Disk"
+        label="Data disk"
+        title={meta()?.data_dir ? `Filesystem containing KRIEL_DATA_DIR: ${meta()!.data_dir}` : undefined}
         value={host() ? formatBytes(host()!.disk_used_bytes) : "—"}
-        sub={host() ? `of ${formatBytes(host()!.disk_total_bytes)}` : undefined}
+        sub={host() ? `of ${formatBytes(host()!.disk_total_bytes)}${meta()?.data_dir ? ` · ${meta()!.data_dir}` : ""}` : undefined}
       >
         <div class="progress-track mt-1.5">
           <div

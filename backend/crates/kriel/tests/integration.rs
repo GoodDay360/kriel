@@ -559,7 +559,6 @@ async fn health_crash_restart_env_logs_and_state_events() {
     let d = s.wait_deploy(&id, dep["id"].as_str().unwrap()).await;
     assert_eq!(d["status"], "succeeded", "{d}");
     let detail = s.wait_state(&id, &["healthy"], Duration::from_secs(6)).await;
-    let pid1 = detail["runtime"]["pid"].as_u64().unwrap();
     let data_dir = PathBuf::from(detail["data_dir"].as_str().unwrap());
     assert!(detail["env_file_present"] == false);
     assert_eq!(detail["args_template"], "--port {port} --data-dir {data_dir} --label \"hello world\"");
@@ -952,6 +951,22 @@ async fn embedded_frontend_sse_and_metrics() {
     let host = s.get_ok("/api/host/metrics?range=15m").await;
     assert_eq!(host["resolution"], 10);
     assert!(!host["host"].as_array().unwrap().is_empty());
+    // Disk metrics must describe the filesystem containing KRIEL_DATA_DIR (statvfs on that path).
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let data_dir = s.data_dir.clone();
+        let c = std::ffi::CString::new(data_dir.as_os_str().as_bytes()).unwrap();
+        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        assert_eq!(unsafe { libc::statvfs(c.as_ptr(), &mut st) }, 0);
+        let total = st.f_blocks as u64 * st.f_frsize as u64;
+        let used = total.saturating_sub(st.f_bavail as u64 * st.f_frsize as u64);
+        let hp = &host["host"][0];
+        assert_eq!(hp["disk_total_bytes"].as_u64().unwrap(), total, "dashboard disk total should come from KRIEL_DATA_DIR's filesystem");
+        let got_used = hp["disk_used_bytes"].as_u64().unwrap() as i128;
+        let expected = used as i128;
+        assert!((got_used - expected).abs() < 256 * 1024 * 1024, "disk used ({got_used}) should track statvfs(KRIEL_DATA_DIR) ({expected})");
+    }
     let (st, err) = s.get(&format!("/api/apps/{id}/metrics?range=1y")).await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
     assert_eq!(err["error"]["code"], "validation_error");

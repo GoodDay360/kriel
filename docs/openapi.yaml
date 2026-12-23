@@ -1035,6 +1035,10 @@ components:
       properties:
         authenticated:
           type: boolean
+        data_dir:
+          description: Absolute data directory; the dashboard's "Data disk" metric
+            tracks the filesystem containing this path.
+          type: string
         defaults:
           $ref: '#/components/schemas/MetaDefaults'
         env_file_path:
@@ -1055,6 +1059,7 @@ components:
       - defaults
       - firewall
       - env_file_path
+      - data_dir
       type: object
     MetaDefaults:
       properties:
@@ -1547,7 +1552,7 @@ info:
     identifier: MIT
     name: MIT
   title: Kriel API
-  version: 0.2.1
+  version: 0.2.2
 openapi: 3.1.0
 paths:
   /api/apps:

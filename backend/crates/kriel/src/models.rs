@@ -643,6 +643,8 @@ pub struct Meta {
     pub defaults: MetaDefaults,
     pub firewall: FirewallInfo,
     pub env_file_path: String,
+    /// Absolute data directory; the dashboard's "Data disk" metric tracks the filesystem containing this path.
+    pub data_dir: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]

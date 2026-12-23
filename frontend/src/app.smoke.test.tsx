@@ -26,6 +26,7 @@ const meta = {
     idle_timeout_secs: 600,
     start_timeout_secs: 30,
   },
+  data_dir: "/var/lib/kriel",
   firewall: {
     public_range_command: "ufw allow 8000:9000/tcp",
     other_commands: [{ name: "Dashboard", command: "ufw allow 8080/tcp" }],

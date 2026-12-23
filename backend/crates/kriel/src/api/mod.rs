@@ -362,6 +362,7 @@ pub async fn meta(State(state): State<Arc<ServerState>>, headers: HeaderMap) -> 
         },
         firewall: state.firewall_info(),
         env_file_path: state.env_file_path.display().to_string(),
+        data_dir: state.config.data_dir.display().to_string(),
     }))
 }
 

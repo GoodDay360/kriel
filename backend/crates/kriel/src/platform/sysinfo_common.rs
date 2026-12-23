@@ -36,21 +36,36 @@ impl HostMetricsSource {
         let total_mem = inner.sys.total_memory();
         let avail_mem = inner.sys.available_memory();
         let mem_used = total_mem.saturating_sub(avail_mem);
+        // Disk usage must describe the filesystem that actually contains KRIEL_DATA_DIR, not
+        // simply the first/largest disk. Canonicalize the (existing) data dir, then pick the
+        // disk whose mount point is the longest path prefix of it (case-insensitive on Windows).
+        let target = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+        let target_norm = normalize_mount_path(&target);
         let mut best: Option<(usize, u64, u64)> = None;
         for d in inner.disks.list() {
             let mp = d.mount_point();
             let total = d.total_space();
             let used = total.saturating_sub(d.available_space());
-            let prefix_len = if data_dir.starts_with(mp) { mp.as_os_str().len() } else { 0 };
-            let better = match best {
-                None => true,
-                Some((bl, _, _)) => prefix_len > bl || (prefix_len == bl && total > 0),
-            };
-            if better {
-                best = Some((prefix_len, used, total));
+            if let Some(prefix_len) = mount_prefix_len(&target_norm, &normalize_mount_path(mp)) {
+                if best.map(|(bl, _, _)| prefix_len > bl).unwrap_or(true) {
+                    best = Some((prefix_len, used, total));
+                }
             }
         }
-        let (disk_used, disk_total) = best.map(|(_, u, t)| (u, t)).unwrap_or((0, 0));
+        // Fallback only when no mount point matches (e.g. unusual virtual filesystems): use the
+        // largest reported disk. When KRIEL_DATA_DIR exists on a mounted volume this is not used.
+        let (disk_used, disk_total) = best.map(|(_, u, t)| (u, t)).unwrap_or_else(|| {
+            inner
+                .disks
+                .list()
+                .iter()
+                .map(|d| {
+                    let total = d.total_space();
+                    (total.saturating_sub(d.available_space()), total)
+                })
+                .max_by_key(|(_, total)| *total)
+                .unwrap_or((0, 0))
+        });
         let temp = inner.comps.list().iter().find_map(|c| c.temperature().map(|t| t as f64));
         HostPoint {
             ts: (now / 10_000) * 10_000,
@@ -103,4 +118,45 @@ impl ProcessSampler {
 
 pub fn host_uptime_secs() -> u64 {
     System::uptime()
+}
+
+/// Normalize a path for mount-prefix comparison: forward slashes, no Windows verbatim prefix,
+/// no trailing slash (except for a bare root), lowercase on Windows (case-insensitive paths).
+fn normalize_mount_path(p: &Path) -> String {
+    let mut s = p.to_string_lossy().replace('\\', "/");
+    if let Some(rest) = s.strip_prefix("//?/") {
+        s = rest.to_string();
+    }
+    if s.len() > 1 {
+        while s.ends_with('/') && s.len() > 1 {
+            s.pop();
+        }
+    }
+    #[cfg(windows)]
+    {
+        s = s.to_ascii_lowercase();
+        // \\?\C:\... style prefixes become "c:/..." after stripping "//?/"
+        if s.starts_with("unc/") {
+            s = format!("//{}", &s[4..]);
+        }
+    }
+    if s.is_empty() {
+        "/".to_string()
+    } else {
+        s
+    }
+}
+
+/// Returns the mount prefix length when `mount` contains `target` (or equals it).
+fn mount_prefix_len(target: &str, mount: &str) -> Option<usize> {
+    if mount == "/" {
+        return Some(1);
+    }
+    if target == mount {
+        return Some(mount.len());
+    }
+    if target.starts_with(mount) && target.as_bytes().get(mount.len()) == Some(&b'/') {
+        return Some(mount.len());
+    }
+    None
 }
