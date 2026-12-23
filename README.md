@@ -4,8 +4,22 @@ Kriel is a lightweight self-hosted PaaS in a single static binary. It listens on
 
 It runs on Linux (x86_64, arm64, armv7), macOS (Intel and Apple Silicon) and Windows (x86_64, arm64). No runtime, database server, reverse-proxy service or container runtime is required to run Kriel itself.
 
+## Screenshots
+
+![Kriel dashboard](docs/screenshots/dashboard.png)
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/app-overview.png" alt="App overview with runtime details and website link"></td>
+    <td width="50%"><img src="docs/screenshots/app-settings.png" alt="App settings with website field"></td>
+  </tr>
+</table>
+
+![Live app logs](docs/screenshots/app-logs.png)
+
 ## Table of contents
 
+- [Screenshots](#screenshots)
 - [What Kriel is (and is not)](#what-kriel-is-and-is-not)
 - [Features](#features)
 - [Architecture](#architecture)
