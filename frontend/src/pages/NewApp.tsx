@@ -12,6 +12,7 @@ import { Badge, Button, Card, Field, Toggle } from "../components/ui";
 import { Icon, type IconName } from "../components/icons";
 import { PathBrowser } from "../components/PathBrowser";
 import { formatBytes, isValidAppName, publicPortWarning, validPort } from "../lib/format";
+import { parseDotEnv } from "../lib/envfile";
 
 type SourceMode = "none" | "executable" | "archive" | "path";
 
@@ -123,6 +124,11 @@ export function NewAppPage(): any {
 
   // Step 3 env
   const [envRows, setEnvRows] = createSignal<EnvRowDraft[]>([]);
+  const [showEnvImport, setShowEnvImport] = createSignal(false);
+  const [envImportText, setEnvImportText] = createSignal("");
+  const [envImportReplace, setEnvImportReplace] = createSignal(false);
+  const [envImportError, setEnvImportError] = createSignal<string | null>(null);
+  let envFileInput: HTMLInputElement | undefined;
   const [submitError, setSubmitError] = createSignal<string | null>(null);
   const [submitting, setSubmitting] = createSignal(false);
   const [phaseText, setPhaseText] = createSignal("");
@@ -355,6 +361,57 @@ export function NewAppPage(): any {
   const editEnvRow = (id: number, patch: Partial<EnvRowDraft>) =>
     setEnvRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   const removeEnvRow = (id: number) => setEnvRows((prev) => prev.filter((r) => r.id !== id));
+
+  const resetEnvImport = () => {
+    setShowEnvImport(false);
+    setEnvImportText("");
+    setEnvImportReplace(false);
+    setEnvImportError(null);
+  };
+
+  const loadEnvFile = async (f: File | null) => {
+    if (!f) return;
+    try {
+      setEnvImportText(await f.text());
+      setEnvImportError(null);
+      setShowEnvImport(true);
+    } catch (err) {
+      setEnvImportError(errorMessage(err));
+      setShowEnvImport(true);
+    }
+  };
+
+  const applyEnvImport = () => {
+    if (!envImportText().trim()) {
+      setEnvImportError("Paste .env content or choose a .env file first.");
+      return;
+    }
+    const parsed = parseDotEnv(envImportText());
+    if (parsed.errors.length > 0) {
+      setEnvImportError(parsed.errors[0]);
+      return;
+    }
+    if (parsed.items.length === 0) {
+      setEnvImportError("No variables found in the .env content.");
+      return;
+    }
+    const replace = envImportReplace();
+    setEnvRows((prev) => {
+      const base = replace ? [] : prev.filter((r) => r.key.trim() || r.value || r.is_secret);
+      const next = base.map((r) => {
+        const hit = parsed.items.find((it) => it.key === r.key.trim());
+        return hit ? { ...r, value: hit.value } : r;
+      });
+      const existing = new Set(next.map((r) => r.key.trim()));
+      for (const it of parsed.items) {
+        if (!existing.has(it.key)) next.push({ id: envSeq++, key: it.key, value: it.value, is_secret: false });
+      }
+      return next;
+    });
+    setStep1Error(null);
+    resetEnvImport();
+    toast.success(`Imported ${parsed.items.length} environment variable${parsed.items.length === 1 ? "" : "s"}`, replace ? "Existing rows were replaced." : "Matching keys updated and new keys added.");
+  };
 
   const sourceSummary = (): string => {
     const mode = sourceMode();
@@ -1004,11 +1061,76 @@ export function NewAppPage(): any {
           <Card>
             <div class="card-header">
               <div class="card-title"><Icon name="key" size={15} /> Environment variables (optional)</div>
-              <Button size="sm" icon="plus" onClick={addEnvRow}>Add variable</Button>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <Button size="sm" variant="ghost" icon="upload" onClick={() => setShowEnvImport((v) => !v)}>
+                  Import .env
+                </Button>
+                <Button size="sm" icon="plus" onClick={addEnvRow}>
+                  Add variable
+                </Button>
+              </div>
             </div>
             <div class="p-4 flex flex-col gap-2.5">
+              <Show when={showEnvImport()}>
+                <div class="rounded-xl p-3 flex flex-col gap-2.5" style={{ background: "var(--bg)", border: "1px solid var(--border)" }}>
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="font-semibold text-[13px]">Import .env</div>
+                    <div class="flex items-center gap-1.5">
+                      <input
+                        ref={envFileInput}
+                        type="file"
+                        accept=".env,text/plain"
+                        class="sr-only"
+                        onChange={(e) => {
+                          void loadEnvFile(e.currentTarget.files?.[0] ?? null);
+                          e.currentTarget.value = "";
+                        }}
+                      />
+                      <Button size="sm" variant="ghost" icon="file" onClick={() => envFileInput?.click()}>
+                        Choose .env file
+                      </Button>
+                    </div>
+                  </div>
+                  <textarea
+                    class="textarea mono-input"
+                    rows={5}
+                    placeholder={"# Paste .env contents or choose a .env file\nDATABASE_URL=postgres://…\nAPI_KEY=secret"}
+                    value={envImportText()}
+                    onInput={(e) => {
+                      setEnvImportText(e.currentTarget.value);
+                      setEnvImportError(null);
+                    }}
+                    aria-label=".env content to import"
+                  />
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <label class="inline-flex items-center gap-2 text-[12.5px] cursor-pointer">
+                      <input type="checkbox" class="checkbox" checked={envImportReplace()} onChange={(e) => setEnvImportReplace(e.currentTarget.checked)} />
+                      Replace existing variables (otherwise update matching keys and add new ones)
+                    </label>
+                    <div class="flex items-center gap-1.5">
+                      <Button size="sm" variant="ghost" onClick={resetEnvImport}>
+                        Cancel
+                      </Button>
+                      <Button size="sm" variant="primary" onClick={applyEnvImport}>
+                        Import
+                      </Button>
+                    </div>
+                  </div>
+                  <Show when={envImportError()}>
+                    <div class="hint" style={{ color: "var(--ctp-red)" }} role="alert">
+                      {envImportError()}
+                    </div>
+                  </Show>
+                  <div class="hint text-[11.5px]">
+                    Values land in the rows below so you can review or edit them before creating the app. Mark sensitive values as Secret;{" "}
+                    <code class="mono">PORT</code>, <code class="mono">HOST</code> and <code class="mono">KRIEL_APP_DATA_DIR</code> are always injected by Kriel.
+                  </div>
+                </div>
+              </Show>
               <Show when={envRows().length === 0}>
-                <div class="hint">No environment variables. You can also add them later in Settings or import a .env file.</div>
+                <div class="hint">
+                  No environment variables. Add a row, import a .env file, or add them later in Settings (upload, paste or edit directly).
+                </div>
               </Show>
               <For each={envRows()}>
                 {(row) => (
