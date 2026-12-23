@@ -1,0 +1,783 @@
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use utoipa::ToSchema;
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AppState {
+    Stopped,
+    Asleep,
+    Starting,
+    Running,
+    Healthy,
+    Unhealthy,
+    Crashed,
+}
+
+impl AppState {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            AppState::Stopped => "stopped",
+            AppState::Asleep => "asleep",
+            AppState::Starting => "starting",
+            AppState::Running => "running",
+            AppState::Healthy => "healthy",
+            AppState::Unhealthy => "unhealthy",
+            AppState::Crashed => "crashed",
+        }
+    }
+    pub fn from_db(s: &str) -> Self {
+        match s {
+            "asleep" => AppState::Asleep,
+            "starting" => AppState::Starting,
+            "running" => AppState::Running,
+            "healthy" => AppState::Healthy,
+            "unhealthy" => AppState::Unhealthy,
+            "crashed" => AppState::Crashed,
+            _ => AppState::Stopped,
+        }
+    }
+    pub fn is_ready(&self) -> bool {
+        matches!(self, AppState::Running | AppState::Healthy | AppState::Unhealthy)
+    }
+    pub fn is_active(&self) -> bool {
+        matches!(self, AppState::Running | AppState::Healthy | AppState::Unhealthy)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyMode {
+    Tcp,
+    Http,
+}
+impl ProxyMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ProxyMode::Tcp => "tcp",
+            ProxyMode::Http => "http",
+        }
+    }
+    pub fn from_db(s: &str) -> Self {
+        if s == "tcp" { ProxyMode::Tcp } else { ProxyMode::Http }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HealthType {
+    None,
+    Tcp,
+    Http,
+}
+impl HealthType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            HealthType::None => "none",
+            HealthType::Tcp => "tcp",
+            HealthType::Http => "http",
+        }
+    }
+    pub fn from_db(s: &str) -> Self {
+        match s {
+            "none" => HealthType::None,
+            "http" => HealthType::Http,
+            _ => HealthType::Tcp,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RestartPolicy {
+    Never,
+    #[serde(rename = "on-failure", alias = "on_failure")]
+    OnFailure,
+    Always,
+}
+impl RestartPolicy {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            RestartPolicy::Never => "never",
+            RestartPolicy::OnFailure => "on-failure",
+            RestartPolicy::Always => "always",
+        }
+    }
+    pub fn from_db(s: &str) -> Self {
+        match s {
+            "never" => RestartPolicy::Never,
+            "always" => RestartPolicy::Always,
+            _ => RestartPolicy::OnFailure,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DesiredState {
+    Running,
+    Stopped,
+}
+impl DesiredState {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            DesiredState::Running => "running",
+            DesiredState::Stopped => "stopped",
+        }
+    }
+    pub fn from_db(s: &str) -> Self {
+        if s == "stopped" { DesiredState::Stopped } else { DesiredState::Running }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceType {
+    Upload,
+    Archive,
+    Path,
+}
+impl SourceType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SourceType::Upload => "upload",
+            SourceType::Archive => "archive",
+            SourceType::Path => "path",
+        }
+    }
+    pub fn from_db(s: &str) -> Self {
+        match s {
+            "path" => SourceType::Path,
+            "upload" => SourceType::Upload,
+            _ => SourceType::Archive,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema, PartialEq)]
+pub struct Limits {
+    pub memory_mb: Option<u64>,
+    pub cpu_quota_pct: Option<u32>,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Limits { memory_mb: None, cpu_quota_pct: None }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema, PartialEq)]
+pub struct RuntimeStatus {
+    pub state: AppState,
+    pub reason: Option<String>,
+    pub since: i64,
+    pub pid: Option<u32>,
+    pub started_at: Option<i64>,
+    pub ready_at: Option<i64>,
+    pub uptime_secs: Option<u64>,
+    pub cold_start_ms: Option<u64>,
+    pub current_release_id: Option<String>,
+    pub current_release_version: Option<i64>,
+    pub restart_count: u32,
+    pub proxy_error: Option<String>,
+}
+
+impl RuntimeStatus {
+    pub fn stopped() -> Self {
+        RuntimeStatus {
+            state: AppState::Stopped,
+            reason: None,
+            since: now_ms(),
+            pid: None,
+            started_at: None,
+            ready_at: None,
+            uptime_secs: None,
+            cold_start_ms: None,
+            current_release_id: None,
+            current_release_version: None,
+            restart_count: 0,
+            proxy_error: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct AppSummary {
+    pub id: String,
+    pub name: String,
+    pub public_port: u16,
+    pub internal_port: u16,
+    pub proxy_mode: ProxyMode,
+    pub idle_sleep: bool,
+    pub idle_timeout_secs: u32,
+    pub desired_state: DesiredState,
+    pub health_type: HealthType,
+    pub runtime: RuntimeStatus,
+    pub public_port_in_range: bool,
+    pub port_warning: Option<String>,
+    pub requests_per_sec: f64,
+    pub memory_bytes: u64,
+    pub cpu_pct: f64,
+    pub active_connections: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct FeatureNote {
+    pub feature: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct AppDetail {
+    #[serde(flatten)]
+    pub summary: AppSummary,
+    pub args_template: String,
+    pub env_port_var: String,
+    pub command: Option<String>,
+    pub working_dir: Option<String>,
+    pub data_dir: String,
+    pub data_dir_env: String,
+    pub health_path: Option<String>,
+    pub health_interval_secs: u32,
+    pub health_timeout_secs: u32,
+    pub health_failure_threshold: u32,
+    pub restart_policy: RestartPolicy,
+    pub start_timeout_secs: u32,
+    pub grace_secs: u32,
+    pub run_as_user: Option<String>,
+    pub limits: Limits,
+    pub env_file_present: bool,
+    pub feature_notes: Vec<FeatureNote>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct EnvItem {
+    pub key: String,
+    pub value: String,
+    #[serde(default)]
+    pub is_secret: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct AppCreate {
+    pub name: String,
+    pub public_port: Option<u16>,
+    pub internal_port: Option<u16>,
+    pub proxy_mode: Option<ProxyMode>,
+    pub idle_sleep: Option<bool>,
+    pub idle_timeout_secs: Option<u32>,
+    pub health_type: Option<HealthType>,
+    pub health_path: Option<String>,
+    pub health_interval_secs: Option<u32>,
+    pub health_timeout_secs: Option<u32>,
+    pub health_failure_threshold: Option<u32>,
+    pub restart_policy: Option<RestartPolicy>,
+    pub start_timeout_secs: Option<u32>,
+    pub grace_secs: Option<u32>,
+    pub env_port_var: Option<String>,
+    pub args_template: Option<String>,
+    pub command: Option<String>,
+    pub working_dir: Option<String>,
+    pub data_dir: Option<String>,
+    pub run_as_user: Option<String>,
+    pub limits: Option<Limits>,
+    #[serde(default)]
+    pub env: Vec<EnvItem>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, ToSchema)]
+pub struct AppUpdate {
+    pub name: Option<String>,
+    pub public_port: Option<u16>,
+    pub internal_port: Option<u16>,
+    pub proxy_mode: Option<ProxyMode>,
+    pub idle_sleep: Option<bool>,
+    pub idle_timeout_secs: Option<u32>,
+    pub health_type: Option<HealthType>,
+    pub health_path: Option<String>,
+    pub health_interval_secs: Option<u32>,
+    pub health_timeout_secs: Option<u32>,
+    pub health_failure_threshold: Option<u32>,
+    pub restart_policy: Option<RestartPolicy>,
+    pub start_timeout_secs: Option<u32>,
+    pub grace_secs: Option<u32>,
+    pub env_port_var: Option<String>,
+    pub args_template: Option<String>,
+    pub command: Option<String>,
+    pub working_dir: Option<String>,
+    pub data_dir: Option<String>,
+    pub run_as_user: Option<String>,
+    pub limits: Option<Limits>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct AppEnvUpdate {
+    pub items: Vec<EnvItem>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct EnvImport {
+    pub content: String,
+    #[serde(default)]
+    pub replace: bool,
+    #[serde(default)]
+    pub secrets: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct EnvVar {
+    pub key: String,
+    pub value: String,
+    pub is_secret: bool,
+    pub masked: bool,
+    pub source: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct StateEvent {
+    pub id: i64,
+    pub app_id: String,
+    pub state: AppState,
+    pub previous: Option<AppState>,
+    pub reason: Option<String>,
+    pub at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct DeployLogLine {
+    pub at: i64,
+    pub line: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct Deploy {
+    pub id: String,
+    pub app_id: String,
+    pub release_id: Option<String>,
+    pub release_version: Option<i64>,
+    pub action: String,
+    pub status: String,
+    pub note: Option<String>,
+    pub error: Option<String>,
+    pub created_at: i64,
+    pub finished_at: Option<i64>,
+    pub log: Vec<DeployLogLine>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct Release {
+    pub id: String,
+    pub app_id: String,
+    pub version: i64,
+    pub source_type: SourceType,
+    pub executable_rel: Option<String>,
+    pub executable_path: Option<String>,
+    pub sha256: String,
+    pub size: i64,
+    pub mtime: Option<i64>,
+    pub note: Option<String>,
+    pub created_at: i64,
+    pub active: bool,
+    pub missing: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ExecutableInfo {
+    pub path: String,
+    pub format: String,
+    pub arch: Option<String>,
+    pub compatible: bool,
+    pub recommended: bool,
+    pub warning: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ArchiveFile {
+    pub path: String,
+    pub size: u64,
+    pub kind: String,
+    pub executable: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct UploadInfo {
+    pub upload_id: String,
+    pub kind: String,
+    pub filename: String,
+    pub size: u64,
+    pub sha256: String,
+    pub files: Vec<ArchiveFile>,
+    pub executables: Vec<ExecutableInfo>,
+    pub suggested_entrypoint: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct DeployFromUpload {
+    pub upload_id: String,
+    pub entrypoint: Option<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct DeployFromPath {
+    pub path: String,
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct LogLine {
+    pub seq: u64,
+    pub ts: i64,
+    pub app_id: String,
+    pub stream: String,
+    pub line: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct MetricPoint {
+    pub ts: i64,
+    pub resolution: i64,
+    pub req_count: i64,
+    pub err_count: i64,
+    pub bytes_in: i64,
+    pub bytes_out: i64,
+    pub active_conns: f64,
+    pub status: BTreeMap<String, i64>,
+    pub lat_p50: Option<f64>,
+    pub lat_p95: Option<f64>,
+    pub lat_p99: Option<f64>,
+    pub cpu_pct: f64,
+    pub mem_bytes: u64,
+    pub open_fds: i64,
+    pub threads: i64,
+    pub uptime_secs: i64,
+    pub starts: i64,
+    pub cold_start_ms: Option<u64>,
+    pub sleep_events: i64,
+    pub wake_events: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct HostPoint {
+    pub ts: i64,
+    pub resolution: i64,
+    pub cpu_pct: f64,
+    pub mem_used_bytes: u64,
+    pub mem_total_bytes: u64,
+    pub disk_used_bytes: u64,
+    pub disk_total_bytes: u64,
+    pub load1: f64,
+    pub temp_c: Option<f64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct HostLive {
+    pub ts: i64,
+    pub cpu_pct: f64,
+    pub mem_used_bytes: u64,
+    pub mem_total_bytes: u64,
+    pub disk_used_bytes: u64,
+    pub disk_total_bytes: u64,
+    pub load1: f64,
+    pub temp_c: Option<f64>,
+    pub uptime_secs: u64,
+    pub app_count: usize,
+    pub running_count: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct AppMetricsResponse {
+    pub app_id: String,
+    pub resolution: i64,
+    pub from: i64,
+    pub to: i64,
+    pub app: Vec<MetricPoint>,
+    pub host: Vec<HostPoint>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct HostMetricsResponse {
+    pub resolution: i64,
+    pub from: i64,
+    pub to: i64,
+    pub host: Vec<HostPoint>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ApiToken {
+    pub id: String,
+    pub name: String,
+    pub token_prefix: String,
+    pub scopes: Vec<String>,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ApiTokenCreate {
+    pub name: String,
+    pub scopes: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ApiTokenCreated {
+    pub token: String,
+    pub record: ApiToken,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct AuditEntry {
+    pub id: i64,
+    pub at: i64,
+    pub actor: String,
+    pub action: String,
+    pub target: String,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct FsEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub executable: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct FsListing {
+    pub path: Option<String>,
+    pub parent: Option<String>,
+    pub roots: Vec<String>,
+    pub entries: Vec<FsEntry>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct FsCheckRequest {
+    pub path: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct FsCheckResponse {
+    pub path: String,
+    pub format: String,
+    pub arch: Option<String>,
+    pub compatible: bool,
+    pub warning: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct LoginRequest {
+    pub username: String,
+    pub password: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct UserInfo {
+    pub username: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct AuthResponse {
+    pub user: UserInfo,
+    pub csrf_token: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct PasswordChange {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct Features {
+    pub platform: String,
+    pub arch: String,
+    pub run_as_user: bool,
+    pub run_as_user_note: Option<String>,
+    pub resource_limits: bool,
+    pub limits_kind: String,
+    pub resource_limits_note: Option<String>,
+    pub systemd_import: bool,
+    pub cgroup_v2: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct MetaDefaults {
+    pub public_port_range: [u16; 2],
+    pub internal_port_range: [u16; 2],
+    pub next_public_port: Option<u16>,
+    pub keep_releases: u32,
+    pub max_upload_size: u64,
+    pub idle_timeout_secs: u32,
+    pub start_timeout_secs: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct FirewallCommand {
+    pub name: String,
+    pub command: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct FirewallInfo {
+    pub public_range_command: String,
+    pub other_commands: Vec<FirewallCommand>,
+    pub dashboard_note: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct Meta {
+    pub version: String,
+    pub setup_required: bool,
+    pub authenticated: bool,
+    pub features: Features,
+    pub defaults: MetaDefaults,
+    pub firewall: FirewallInfo,
+    pub env_file_path: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct SettingsEnv {
+    pub env_file_path: String,
+    pub restart_note: String,
+    pub values: Vec<crate::config::EnvVarSetting>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct SystemdProposed {
+    pub name: String,
+    pub unit_files: Vec<String>,
+    pub public_port: Option<u16>,
+    pub internal_port: Option<u16>,
+    pub executable_path: String,
+    pub args_template: String,
+    pub working_dir: Option<String>,
+    pub run_as_user: Option<String>,
+    pub idle_sleep: bool,
+    pub idle_timeout_secs: u32,
+    pub proxy_mode: ProxyMode,
+    pub env: Vec<EnvItem>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct SystemdScan {
+    pub available: bool,
+    pub note: String,
+    pub scan_dir: String,
+    pub units: Vec<SystemdProposed>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct SystemdImportRequest {
+    pub names: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct SystemdImportError {
+    pub name: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct SystemdImportResponse {
+    pub created: Vec<AppSummary>,
+    pub errors: Vec<SystemdImportError>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ErrorBody {
+    pub code: String,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<serde_json::Value>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ErrorEnvelope {
+    pub error: ErrorBody,
+}
+
+/// Database row for an app (settings, not runtime state).
+#[derive(Clone, Debug)]
+pub struct AppRecord {
+    pub id: String,
+    pub name: String,
+    pub public_port: u16,
+    pub internal_port: u16,
+    pub host_bind: String,
+    pub proxy_mode: ProxyMode,
+    pub idle_sleep: bool,
+    pub idle_timeout_secs: u32,
+    pub health_type: HealthType,
+    pub health_path: Option<String>,
+    pub health_interval_secs: u32,
+    pub health_timeout_secs: u32,
+    pub health_failure_threshold: u32,
+    pub restart_policy: RestartPolicy,
+    pub start_timeout_secs: u32,
+    pub grace_secs: u32,
+    pub env_port_var: String,
+    pub args_template: String,
+    pub command: Option<String>,
+    pub working_dir: Option<String>,
+    pub data_dir: String,
+    pub run_as_user: Option<String>,
+    pub limits: Limits,
+    pub desired_state: DesiredState,
+    pub current_release_id: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct ReleaseRecord {
+    pub id: String,
+    pub app_id: String,
+    pub version: i64,
+    pub source_type: SourceType,
+    pub executable_rel: Option<String>,
+    pub executable_path: Option<String>,
+    pub sha256: String,
+    pub size: i64,
+    pub mtime: Option<i64>,
+    pub note: Option<String>,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct DeployRecord {
+    pub id: String,
+    pub app_id: String,
+    pub release_id: Option<String>,
+    pub action: String,
+    pub status: String,
+    pub note: Option<String>,
+    pub error: Option<String>,
+    pub created_at: i64,
+    pub finished_at: Option<i64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct SessionRecord {
+    pub token_hash: String,
+    pub csrf_token: String,
+    pub username: String,
+    pub expires_at: i64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct LimitsJson {
+    pub memory_mb: Option<u64>,
+    pub cpu_quota_pct: Option<u32>,
+}

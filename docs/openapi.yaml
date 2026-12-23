@@ -1,0 +1,2379 @@
+# Informational snapshot of GET /api/openapi.json (generated at runtime with utoipa).
+components:
+  schemas:
+    ApiToken:
+      properties:
+        created_at:
+          format: int64
+          type: integer
+        id:
+          type: string
+        last_used_at:
+          format: int64
+          type:
+          - integer
+          - 'null'
+        name:
+          type: string
+        scopes:
+          items:
+            type: string
+          type: array
+        token_prefix:
+          type: string
+      required:
+      - id
+      - name
+      - token_prefix
+      - scopes
+      - created_at
+      type: object
+    ApiTokenCreate:
+      properties:
+        name:
+          type: string
+        scopes:
+          items:
+            type: string
+          type:
+          - array
+          - 'null'
+      required:
+      - name
+      type: object
+    ApiTokenCreated:
+      properties:
+        record:
+          $ref: '#/components/schemas/ApiToken'
+        token:
+          type: string
+      required:
+      - token
+      - record
+      type: object
+    AppCreate:
+      properties:
+        args_template:
+          type:
+          - string
+          - 'null'
+        command:
+          type:
+          - string
+          - 'null'
+        data_dir:
+          type:
+          - string
+          - 'null'
+        env:
+          items:
+            $ref: '#/components/schemas/EnvItem'
+          type: array
+        env_port_var:
+          type:
+          - string
+          - 'null'
+        grace_secs:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        health_failure_threshold:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        health_interval_secs:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        health_path:
+          type:
+          - string
+          - 'null'
+        health_timeout_secs:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        health_type:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/HealthType'
+        idle_sleep:
+          type:
+          - boolean
+          - 'null'
+        idle_timeout_secs:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        internal_port:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        limits:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Limits'
+        name:
+          type: string
+        proxy_mode:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/ProxyMode'
+        public_port:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        restart_policy:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/RestartPolicy'
+        run_as_user:
+          type:
+          - string
+          - 'null'
+        start_timeout_secs:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        working_dir:
+          type:
+          - string
+          - 'null'
+      required:
+      - name
+      type: object
+    AppDetail:
+      allOf:
+      - $ref: '#/components/schemas/AppSummary'
+      - properties:
+          args_template:
+            type: string
+          command:
+            type:
+            - string
+            - 'null'
+          created_at:
+            format: int64
+            type: integer
+          data_dir:
+            type: string
+          data_dir_env:
+            type: string
+          env_file_present:
+            type: boolean
+          env_port_var:
+            type: string
+          feature_notes:
+            items:
+              $ref: '#/components/schemas/FeatureNote'
+            type: array
+          grace_secs:
+            format: int32
+            minimum: 0
+            type: integer
+          health_failure_threshold:
+            format: int32
+            minimum: 0
+            type: integer
+          health_interval_secs:
+            format: int32
+            minimum: 0
+            type: integer
+          health_path:
+            type:
+            - string
+            - 'null'
+          health_timeout_secs:
+            format: int32
+            minimum: 0
+            type: integer
+          limits:
+            $ref: '#/components/schemas/Limits'
+          restart_policy:
+            $ref: '#/components/schemas/RestartPolicy'
+          run_as_user:
+            type:
+            - string
+            - 'null'
+          start_timeout_secs:
+            format: int32
+            minimum: 0
+            type: integer
+          updated_at:
+            format: int64
+            type: integer
+          working_dir:
+            type:
+            - string
+            - 'null'
+        required:
+        - args_template
+        - env_port_var
+        - data_dir
+        - data_dir_env
+        - health_interval_secs
+        - health_timeout_secs
+        - health_failure_threshold
+        - restart_policy
+        - start_timeout_secs
+        - grace_secs
+        - limits
+        - env_file_present
+        - feature_notes
+        - created_at
+        - updated_at
+        type: object
+    AppEnvUpdate:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/EnvItem'
+          type: array
+      required:
+      - items
+      type: object
+    AppMetricsResponse:
+      properties:
+        app:
+          items:
+            $ref: '#/components/schemas/MetricPoint'
+          type: array
+        app_id:
+          type: string
+        from:
+          format: int64
+          type: integer
+        host:
+          items:
+            $ref: '#/components/schemas/HostPoint'
+          type: array
+        resolution:
+          format: int64
+          type: integer
+        to:
+          format: int64
+          type: integer
+      required:
+      - app_id
+      - resolution
+      - from
+      - to
+      - app
+      - host
+      type: object
+    AppState:
+      enum:
+      - stopped
+      - asleep
+      - starting
+      - running
+      - healthy
+      - unhealthy
+      - crashed
+      type: string
+    AppSummary:
+      properties:
+        active_connections:
+          format: int64
+          minimum: 0
+          type: integer
+        cpu_pct:
+          format: double
+          type: number
+        desired_state:
+          $ref: '#/components/schemas/DesiredState'
+        health_type:
+          $ref: '#/components/schemas/HealthType'
+        id:
+          type: string
+        idle_sleep:
+          type: boolean
+        idle_timeout_secs:
+          format: int32
+          minimum: 0
+          type: integer
+        internal_port:
+          format: int32
+          minimum: 0
+          type: integer
+        memory_bytes:
+          format: int64
+          minimum: 0
+          type: integer
+        name:
+          type: string
+        port_warning:
+          type:
+          - string
+          - 'null'
+        proxy_mode:
+          $ref: '#/components/schemas/ProxyMode'
+        public_port:
+          format: int32
+          minimum: 0
+          type: integer
+        public_port_in_range:
+          type: boolean
+        requests_per_sec:
+          format: double
+          type: number
+        runtime:
+          $ref: '#/components/schemas/RuntimeStatus'
+      required:
+      - id
+      - name
+      - public_port
+      - internal_port
+      - proxy_mode
+      - idle_sleep
+      - idle_timeout_secs
+      - desired_state
+      - health_type
+      - runtime
+      - public_port_in_range
+      - requests_per_sec
+      - memory_bytes
+      - cpu_pct
+      - active_connections
+      type: object
+    AppUpdate:
+      properties:
+        args_template:
+          type:
+          - string
+          - 'null'
+        command:
+          type:
+          - string
+          - 'null'
+        data_dir:
+          type:
+          - string
+          - 'null'
+        env_port_var:
+          type:
+          - string
+          - 'null'
+        grace_secs:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        health_failure_threshold:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        health_interval_secs:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        health_path:
+          type:
+          - string
+          - 'null'
+        health_timeout_secs:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        health_type:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/HealthType'
+        idle_sleep:
+          type:
+          - boolean
+          - 'null'
+        idle_timeout_secs:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        internal_port:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        limits:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Limits'
+        name:
+          type:
+          - string
+          - 'null'
+        proxy_mode:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/ProxyMode'
+        public_port:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        restart_policy:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/RestartPolicy'
+        run_as_user:
+          type:
+          - string
+          - 'null'
+        start_timeout_secs:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        working_dir:
+          type:
+          - string
+          - 'null'
+      type: object
+    ArchiveFile:
+      properties:
+        executable:
+          type: boolean
+        kind:
+          type: string
+        path:
+          type: string
+        size:
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+      - path
+      - size
+      - kind
+      - executable
+      type: object
+    AuditEntry:
+      properties:
+        action:
+          type: string
+        actor:
+          type: string
+        at:
+          format: int64
+          type: integer
+        detail:
+          type: string
+        id:
+          format: int64
+          type: integer
+        target:
+          type: string
+      required:
+      - id
+      - at
+      - actor
+      - action
+      - target
+      - detail
+      type: object
+    AuthResponse:
+      properties:
+        csrf_token:
+          type: string
+        user:
+          $ref: '#/components/schemas/UserInfo'
+      required:
+      - user
+      - csrf_token
+      type: object
+    Deploy:
+      properties:
+        action:
+          type: string
+        app_id:
+          type: string
+        created_at:
+          format: int64
+          type: integer
+        error:
+          type:
+          - string
+          - 'null'
+        finished_at:
+          format: int64
+          type:
+          - integer
+          - 'null'
+        id:
+          type: string
+        log:
+          items:
+            $ref: '#/components/schemas/DeployLogLine'
+          type: array
+        note:
+          type:
+          - string
+          - 'null'
+        release_id:
+          type:
+          - string
+          - 'null'
+        release_version:
+          format: int64
+          type:
+          - integer
+          - 'null'
+        status:
+          type: string
+      required:
+      - id
+      - app_id
+      - action
+      - status
+      - created_at
+      - log
+      type: object
+    DeployFromPath:
+      properties:
+        note:
+          type:
+          - string
+          - 'null'
+        path:
+          type: string
+      required:
+      - path
+      type: object
+    DeployFromUpload:
+      properties:
+        entrypoint:
+          type:
+          - string
+          - 'null'
+        note:
+          type:
+          - string
+          - 'null'
+        upload_id:
+          type: string
+      required:
+      - upload_id
+      type: object
+    DeployLogLine:
+      properties:
+        at:
+          format: int64
+          type: integer
+        line:
+          type: string
+      required:
+      - at
+      - line
+      type: object
+    DesiredState:
+      enum:
+      - running
+      - stopped
+      type: string
+    EnvImport:
+      properties:
+        content:
+          type: string
+        replace:
+          type: boolean
+        secrets:
+          type: boolean
+      required:
+      - content
+      type: object
+    EnvItem:
+      properties:
+        is_secret:
+          type: boolean
+        key:
+          type: string
+        value:
+          type: string
+      required:
+      - key
+      - value
+      type: object
+    EnvVar:
+      properties:
+        is_secret:
+          type: boolean
+        key:
+          type: string
+        masked:
+          type: boolean
+        source:
+          type: string
+        value:
+          type: string
+      required:
+      - key
+      - value
+      - is_secret
+      - masked
+      - source
+      type: object
+    EnvVarSetting:
+      properties:
+        description:
+          type: string
+        key:
+          type: string
+        masked:
+          type: boolean
+        secret:
+          type: boolean
+        value:
+          type: string
+      required:
+      - key
+      - value
+      - secret
+      - masked
+      - description
+      type: object
+    ErrorBody:
+      properties:
+        code:
+          type: string
+        details: {}
+        message:
+          type: string
+      required:
+      - code
+      - message
+      type: object
+    ErrorEnvelope:
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorBody'
+      required:
+      - error
+      type: object
+    ExecutableInfo:
+      properties:
+        arch:
+          type:
+          - string
+          - 'null'
+        compatible:
+          type: boolean
+        format:
+          type: string
+        path:
+          type: string
+        recommended:
+          type: boolean
+        warning:
+          type:
+          - string
+          - 'null'
+      required:
+      - path
+      - format
+      - compatible
+      - recommended
+      type: object
+    FeatureNote:
+      properties:
+        feature:
+          type: string
+        message:
+          type: string
+      required:
+      - feature
+      - message
+      type: object
+    Features:
+      properties:
+        arch:
+          type: string
+        cgroup_v2:
+          type: boolean
+        limits_kind:
+          type: string
+        platform:
+          type: string
+        resource_limits:
+          type: boolean
+        resource_limits_note:
+          type:
+          - string
+          - 'null'
+        run_as_user:
+          type: boolean
+        run_as_user_note:
+          type:
+          - string
+          - 'null'
+        systemd_import:
+          type: boolean
+      required:
+      - platform
+      - arch
+      - run_as_user
+      - resource_limits
+      - limits_kind
+      - systemd_import
+      - cgroup_v2
+      type: object
+    FetchUrlRequest:
+      properties:
+        filename:
+          description: Optional filename override; otherwise taken from Content-Disposition
+            / the URL path
+          type:
+          - string
+          - 'null'
+        kind:
+          description: '"executable" (default) or "archive"'
+          type:
+          - string
+          - 'null'
+        url:
+          description: http:// or https:// URL of a single executable (or archive
+            when kind=archive)
+          type: string
+      required:
+      - url
+      type: object
+    FirewallCommand:
+      properties:
+        command:
+          type: string
+        name:
+          type: string
+      required:
+      - name
+      - command
+      type: object
+    FirewallInfo:
+      properties:
+        dashboard_note:
+          type: string
+        other_commands:
+          items:
+            $ref: '#/components/schemas/FirewallCommand'
+          type: array
+        public_range_command:
+          type: string
+      required:
+      - public_range_command
+      - other_commands
+      - dashboard_note
+      type: object
+    FsCheckRequest:
+      properties:
+        path:
+          type: string
+      required:
+      - path
+      type: object
+    FsCheckResponse:
+      properties:
+        arch:
+          type:
+          - string
+          - 'null'
+        compatible:
+          type: boolean
+        format:
+          type: string
+        path:
+          type: string
+        warning:
+          type:
+          - string
+          - 'null'
+      required:
+      - path
+      - format
+      - compatible
+      type: object
+    FsEntry:
+      properties:
+        executable:
+          type: boolean
+        is_dir:
+          type: boolean
+        name:
+          type: string
+        path:
+          type: string
+        size:
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+      - name
+      - path
+      - is_dir
+      - size
+      - executable
+      type: object
+    FsListing:
+      properties:
+        entries:
+          items:
+            $ref: '#/components/schemas/FsEntry'
+          type: array
+        parent:
+          type:
+          - string
+          - 'null'
+        path:
+          type:
+          - string
+          - 'null'
+        roots:
+          items:
+            type: string
+          type: array
+      required:
+      - roots
+      - entries
+      type: object
+    HealthType:
+      enum:
+      - none
+      - tcp
+      - http
+      type: string
+    HostLive:
+      properties:
+        app_count:
+          minimum: 0
+          type: integer
+        cpu_pct:
+          format: double
+          type: number
+        disk_total_bytes:
+          format: int64
+          minimum: 0
+          type: integer
+        disk_used_bytes:
+          format: int64
+          minimum: 0
+          type: integer
+        load1:
+          format: double
+          type: number
+        mem_total_bytes:
+          format: int64
+          minimum: 0
+          type: integer
+        mem_used_bytes:
+          format: int64
+          minimum: 0
+          type: integer
+        running_count:
+          minimum: 0
+          type: integer
+        temp_c:
+          format: double
+          type:
+          - number
+          - 'null'
+        ts:
+          format: int64
+          type: integer
+        uptime_secs:
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+      - ts
+      - cpu_pct
+      - mem_used_bytes
+      - mem_total_bytes
+      - disk_used_bytes
+      - disk_total_bytes
+      - load1
+      - uptime_secs
+      - app_count
+      - running_count
+      type: object
+    HostMetricsResponse:
+      properties:
+        from:
+          format: int64
+          type: integer
+        host:
+          items:
+            $ref: '#/components/schemas/HostPoint'
+          type: array
+        resolution:
+          format: int64
+          type: integer
+        to:
+          format: int64
+          type: integer
+      required:
+      - resolution
+      - from
+      - to
+      - host
+      type: object
+    HostPoint:
+      properties:
+        cpu_pct:
+          format: double
+          type: number
+        disk_total_bytes:
+          format: int64
+          minimum: 0
+          type: integer
+        disk_used_bytes:
+          format: int64
+          minimum: 0
+          type: integer
+        load1:
+          format: double
+          type: number
+        mem_total_bytes:
+          format: int64
+          minimum: 0
+          type: integer
+        mem_used_bytes:
+          format: int64
+          minimum: 0
+          type: integer
+        resolution:
+          format: int64
+          type: integer
+        temp_c:
+          format: double
+          type:
+          - number
+          - 'null'
+        ts:
+          format: int64
+          type: integer
+      required:
+      - ts
+      - resolution
+      - cpu_pct
+      - mem_used_bytes
+      - mem_total_bytes
+      - disk_used_bytes
+      - disk_total_bytes
+      - load1
+      type: object
+    Limits:
+      properties:
+        cpu_quota_pct:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        memory_mb:
+          format: int64
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+      type: object
+    LogLine:
+      properties:
+        app_id:
+          type: string
+        line:
+          type: string
+        seq:
+          format: int64
+          minimum: 0
+          type: integer
+        stream:
+          type: string
+        ts:
+          format: int64
+          type: integer
+      required:
+      - seq
+      - ts
+      - app_id
+      - stream
+      - line
+      type: object
+    LoginRequest:
+      properties:
+        password:
+          type: string
+        username:
+          type: string
+      required:
+      - username
+      - password
+      type: object
+    Meta:
+      properties:
+        authenticated:
+          type: boolean
+        defaults:
+          $ref: '#/components/schemas/MetaDefaults'
+        env_file_path:
+          type: string
+        features:
+          $ref: '#/components/schemas/Features'
+        firewall:
+          $ref: '#/components/schemas/FirewallInfo'
+        setup_required:
+          type: boolean
+        version:
+          type: string
+      required:
+      - version
+      - setup_required
+      - authenticated
+      - features
+      - defaults
+      - firewall
+      - env_file_path
+      type: object
+    MetaDefaults:
+      properties:
+        idle_timeout_secs:
+          format: int32
+          minimum: 0
+          type: integer
+        internal_port_range:
+          items:
+            format: int32
+            minimum: 0
+            type: integer
+          type: array
+        keep_releases:
+          format: int32
+          minimum: 0
+          type: integer
+        max_upload_size:
+          format: int64
+          minimum: 0
+          type: integer
+        next_public_port:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        public_port_range:
+          items:
+            format: int32
+            minimum: 0
+            type: integer
+          type: array
+        start_timeout_secs:
+          format: int32
+          minimum: 0
+          type: integer
+      required:
+      - public_port_range
+      - internal_port_range
+      - keep_releases
+      - max_upload_size
+      - idle_timeout_secs
+      - start_timeout_secs
+      type: object
+    MetricPoint:
+      properties:
+        active_conns:
+          format: double
+          type: number
+        bytes_in:
+          format: int64
+          type: integer
+        bytes_out:
+          format: int64
+          type: integer
+        cold_start_ms:
+          format: int64
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        cpu_pct:
+          format: double
+          type: number
+        err_count:
+          format: int64
+          type: integer
+        lat_p50:
+          format: double
+          type:
+          - number
+          - 'null'
+        lat_p95:
+          format: double
+          type:
+          - number
+          - 'null'
+        lat_p99:
+          format: double
+          type:
+          - number
+          - 'null'
+        mem_bytes:
+          format: int64
+          minimum: 0
+          type: integer
+        open_fds:
+          format: int64
+          type: integer
+        req_count:
+          format: int64
+          type: integer
+        resolution:
+          format: int64
+          type: integer
+        sleep_events:
+          format: int64
+          type: integer
+        starts:
+          format: int64
+          type: integer
+        status:
+          additionalProperties:
+            format: int64
+            type: integer
+          propertyNames:
+            type: string
+          type: object
+        threads:
+          format: int64
+          type: integer
+        ts:
+          format: int64
+          type: integer
+        uptime_secs:
+          format: int64
+          type: integer
+        wake_events:
+          format: int64
+          type: integer
+      required:
+      - ts
+      - resolution
+      - req_count
+      - err_count
+      - bytes_in
+      - bytes_out
+      - active_conns
+      - status
+      - cpu_pct
+      - mem_bytes
+      - open_fds
+      - threads
+      - uptime_secs
+      - starts
+      - sleep_events
+      - wake_events
+      type: object
+    PasswordChange:
+      properties:
+        current_password:
+          type: string
+        new_password:
+          type: string
+      required:
+      - current_password
+      - new_password
+      type: object
+    ProxyMode:
+      enum:
+      - tcp
+      - http
+      type: string
+    Release:
+      properties:
+        active:
+          type: boolean
+        app_id:
+          type: string
+        created_at:
+          format: int64
+          type: integer
+        executable_path:
+          type:
+          - string
+          - 'null'
+        executable_rel:
+          type:
+          - string
+          - 'null'
+        id:
+          type: string
+        missing:
+          type: boolean
+        mtime:
+          format: int64
+          type:
+          - integer
+          - 'null'
+        note:
+          type:
+          - string
+          - 'null'
+        sha256:
+          type: string
+        size:
+          format: int64
+          type: integer
+        source_type:
+          $ref: '#/components/schemas/SourceType'
+        version:
+          format: int64
+          type: integer
+      required:
+      - id
+      - app_id
+      - version
+      - source_type
+      - sha256
+      - size
+      - created_at
+      - active
+      - missing
+      type: object
+    RestartPolicy:
+      enum:
+      - never
+      - on-failure
+      - always
+      type: string
+    RuntimeStatus:
+      properties:
+        cold_start_ms:
+          format: int64
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        current_release_id:
+          type:
+          - string
+          - 'null'
+        current_release_version:
+          format: int64
+          type:
+          - integer
+          - 'null'
+        pid:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        proxy_error:
+          type:
+          - string
+          - 'null'
+        ready_at:
+          format: int64
+          type:
+          - integer
+          - 'null'
+        reason:
+          type:
+          - string
+          - 'null'
+        restart_count:
+          format: int32
+          minimum: 0
+          type: integer
+        since:
+          format: int64
+          type: integer
+        started_at:
+          format: int64
+          type:
+          - integer
+          - 'null'
+        state:
+          $ref: '#/components/schemas/AppState'
+        uptime_secs:
+          format: int64
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+      required:
+      - state
+      - since
+      - restart_count
+      type: object
+    SettingsEnv:
+      properties:
+        env_file_path:
+          type: string
+        restart_note:
+          type: string
+        values:
+          items:
+            $ref: '#/components/schemas/EnvVarSetting'
+          type: array
+      required:
+      - env_file_path
+      - restart_note
+      - values
+      type: object
+    SourceType:
+      enum:
+      - upload
+      - archive
+      - path
+      type: string
+    StateEvent:
+      properties:
+        app_id:
+          type: string
+        at:
+          format: int64
+          type: integer
+        id:
+          format: int64
+          type: integer
+        previous:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/AppState'
+        reason:
+          type:
+          - string
+          - 'null'
+        state:
+          $ref: '#/components/schemas/AppState'
+      required:
+      - id
+      - app_id
+      - state
+      - at
+      type: object
+    SystemdImportError:
+      properties:
+        message:
+          type: string
+        name:
+          type: string
+      required:
+      - name
+      - message
+      type: object
+    SystemdImportRequest:
+      properties:
+        names:
+          items:
+            type: string
+          type: array
+      required:
+      - names
+      type: object
+    SystemdImportResponse:
+      properties:
+        created:
+          items:
+            $ref: '#/components/schemas/AppSummary'
+          type: array
+        errors:
+          items:
+            $ref: '#/components/schemas/SystemdImportError'
+          type: array
+      required:
+      - created
+      - errors
+      type: object
+    SystemdProposed:
+      properties:
+        args_template:
+          type: string
+        env:
+          items:
+            $ref: '#/components/schemas/EnvItem'
+          type: array
+        executable_path:
+          type: string
+        idle_sleep:
+          type: boolean
+        idle_timeout_secs:
+          format: int32
+          minimum: 0
+          type: integer
+        internal_port:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        name:
+          type: string
+        proxy_mode:
+          $ref: '#/components/schemas/ProxyMode'
+        public_port:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        run_as_user:
+          type:
+          - string
+          - 'null'
+        unit_files:
+          items:
+            type: string
+          type: array
+        warnings:
+          items:
+            type: string
+          type: array
+        working_dir:
+          type:
+          - string
+          - 'null'
+      required:
+      - name
+      - unit_files
+      - executable_path
+      - args_template
+      - idle_sleep
+      - idle_timeout_secs
+      - proxy_mode
+      - env
+      - warnings
+      type: object
+    SystemdScan:
+      properties:
+        available:
+          type: boolean
+        note:
+          type: string
+        scan_dir:
+          type: string
+        units:
+          items:
+            $ref: '#/components/schemas/SystemdProposed'
+          type: array
+        warnings:
+          items:
+            type: string
+          type: array
+      required:
+      - available
+      - note
+      - scan_dir
+      - units
+      - warnings
+      type: object
+    UploadInfo:
+      properties:
+        executables:
+          items:
+            $ref: '#/components/schemas/ExecutableInfo'
+          type: array
+        filename:
+          type: string
+        files:
+          items:
+            $ref: '#/components/schemas/ArchiveFile'
+          type: array
+        kind:
+          type: string
+        sha256:
+          type: string
+        size:
+          format: int64
+          minimum: 0
+          type: integer
+        suggested_entrypoint:
+          type:
+          - string
+          - 'null'
+        upload_id:
+          type: string
+      required:
+      - upload_id
+      - kind
+      - filename
+      - size
+      - sha256
+      - files
+      - executables
+      type: object
+    UserInfo:
+      properties:
+        username:
+          type: string
+      required:
+      - username
+      type: object
+  securitySchemes:
+    bearer:
+      scheme: bearer
+      type: http
+    session:
+      in: cookie
+      name: kriel_session
+      type: apiKey
+info:
+  description: REST API for Kriel, a lightweight self-hosted PaaS for plain processes.
+    Mutating session-authenticated requests need the X-CSRF-Token header returned
+    by login/setup/me. See docs/CONTRACT.md for SSE event formats.
+  license:
+    identifier: MIT
+    name: MIT
+  title: Kriel API
+  version: 0.1.0
+openapi: 3.1.0
+paths:
+  /api/apps:
+    get:
+      operationId: list_apps
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/AppSummary'
+                type: array
+          description: ''
+      security:
+      - session: []
+      - bearer: []
+      tags: []
+    post:
+      operationId: create_app
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppCreate'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppDetail'
+          description: ''
+      security:
+      - session: []
+      tags: []
+  /api/apps/{id}:
+    delete:
+      operationId: delete_app
+      parameters:
+      - description: app id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+          description: ''
+      security:
+      - session: []
+      tags: []
+    get:
+      operationId: get_app
+      parameters:
+      - description: app id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppDetail'
+          description: ''
+      security:
+      - session: []
+      - bearer: []
+      tags: []
+    patch:
+      operationId: update_app
+      parameters:
+      - description: app id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppUpdate'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppDetail'
+          description: ''
+      security:
+      - session: []
+      tags: []
+  /api/apps/{id}/deploys:
+    get:
+      operationId: list_deploys
+      parameters:
+      - description: app id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/Deploy'
+                type: array
+          description: ''
+      security:
+      - session: []
+      - bearer: []
+      tags: []
+    post:
+      operationId: deploy_from_upload
+      parameters:
+      - description: app id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeployFromUpload'
+        required: true
+      responses:
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Deploy'
+          description: ''
+      security:
+      - session: []
+      - bearer: []
+      tags: []
+  /api/apps/{id}/deploys/path:
+    post:
+      operationId: deploy_from_path
+      parameters:
+      - description: app id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeployFromPath'
+        required: true
+      responses:
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Deploy'
+          description: ''
+      security:
+      - session: []
+      - bearer: []
+      tags: []
+  /api/apps/{id}/deploys/{deploy_id}:
+    get:
+      operationId: get_deploy
+      parameters:
+      - description: app id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - description: deploy id
+        in: path
+        name: deploy_id
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Deploy'
+          description: ''
+      security:
+      - session: []
+      - bearer: []
+      tags: []
+  /api/apps/{id}/env:
+    get:
+      operationId: get_env
+      parameters:
+      - description: app id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/EnvVar'
+                type: array
+          description: ''
+      security:
+      - session: []
+      tags: []
+    put:
+      operationId: put_env
+      parameters:
+      - description: app id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppEnvUpdate'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/EnvVar'
+                type: array
+          description: ''
+      security:
+      - session: []
+      tags: []
+  /api/apps/{id}/env/export:
+    get:
+      operationId: export_env
+      parameters:
+      - description: app id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: ''
+      security:
+      - session: []
+      tags: []
+  /api/apps/{id}/env/import:
+    post:
+      operationId: import_env
+      parameters:
+      - description: app id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnvImport'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/EnvVar'
+                type: array
+          description: ''
+      security:
+      - session: []
+      tags: []
+  /api/apps/{id}/events:
+    get:
+      operationId: app_events
+      parameters:
+      - description: app id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/StateEvent'
+                type: array
+          description: ''
+      security:
+      - session: []
+      tags: []
+  /api/apps/{id}/logs:
+    get:
+      operationId: get_logs
+      parameters:
+      - description: app id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/LogLine'
+                type: array
+          description: ''
+      security:
+      - session: []
+      tags: []
+  /api/apps/{id}/logs/download:
+    get:
+      operationId: download_logs
+      parameters:
+      - description: app id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: ''
+      security:
+      - session: []
+      tags: []
+  /api/apps/{id}/logs/stream:
+    get:
+      operationId: stream_logs
+      parameters:
+      - description: app id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 'SSE stream: event ready, then event log with LogLine data'
+      security:
+      - session: []
+      tags: []
+  /api/apps/{id}/metrics:
+    get:
+      operationId: app_metrics
+      parameters:
+      - description: app id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppMetricsResponse'
+          description: ''
+      security:
+      - session: []
+      tags: []
+  /api/apps/{id}/releases:
+    get:
+      operationId: list_releases
+      parameters:
+      - description: app id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/Release'
+                type: array
+          description: ''
+      security:
+      - session: []
+      - bearer: []
+      tags: []
+  /api/apps/{id}/restart:
+    post:
+      operationId: restart_app
+      parameters:
+      - description: app id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppDetail'
+          description: ''
+      security:
+      - session: []
+      tags: []
+  /api/apps/{id}/rollback/{release_id}:
+    post:
+      operationId: rollback
+      parameters:
+      - description: app id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - description: release id
+        in: path
+        name: release_id
+        required: true
+        schema:
+          type: string
+      responses:
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Deploy'
+          description: ''
+      security:
+      - session: []
+      - bearer: []
+      tags: []
+  /api/apps/{id}/start:
+    post:
+      operationId: start_app
+      parameters:
+      - description: app id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppDetail'
+          description: ''
+      security:
+      - session: []
+      tags: []
+  /api/apps/{id}/stop:
+    post:
+      operationId: stop_app
+      parameters:
+      - description: app id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppDetail'
+          description: ''
+      security:
+      - session: []
+      tags: []
+  /api/audit:
+    get:
+      operationId: list_audit
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/AuditEntry'
+                type: array
+          description: ''
+      security:
+      - session: []
+      tags: []
+  /api/auth/login:
+    post:
+      operationId: auth_login
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+          description: ''
+      tags: []
+  /api/auth/logout:
+    post:
+      operationId: auth_logout
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+          description: ''
+      tags: []
+  /api/auth/me:
+    get:
+      operationId: auth_me
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+          description: ''
+      tags: []
+  /api/auth/password:
+    post:
+      operationId: auth_password
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordChange'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+          description: ''
+      security:
+      - session: []
+      tags: []
+  /api/auth/setup:
+    post:
+      operationId: auth_setup
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+          description: ''
+      tags: []
+  /api/deploys/fetch-url:
+    post:
+      operationId: fetch_url_handler
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FetchUrlRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadInfo'
+          description: ''
+      security:
+      - session: []
+      - bearer: []
+      summary: 'Download a file server-side from http(s):// and stage it exactly like
+        an uploaded file.
+
+        Used by the dashboard''s "fetch from URL" source and by CI/deploy tokens.'
+      tags: []
+  /api/deploys/upload:
+    post:
+      operationId: upload_handler
+      parameters:
+      - description: original filename
+        in: query
+        name: filename
+        required: false
+        schema:
+          type: string
+      - description: executable or archive
+        in: query
+        name: kind
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadInfo'
+          description: ''
+      security:
+      - session: []
+      - bearer: []
+      tags: []
+  /api/fs/check-executable:
+    post:
+      operationId: fs_check
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FsCheckRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FsCheckResponse'
+          description: ''
+      security:
+      - session: []
+      tags: []
+  /api/fs/list:
+    get:
+      operationId: fs_list
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FsListing'
+          description: ''
+      security:
+      - session: []
+      tags: []
+  /api/health:
+    get:
+      operationId: health
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+          description: ''
+      tags: []
+  /api/host/metrics:
+    get:
+      operationId: host_metrics
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HostMetricsResponse'
+          description: ''
+      security:
+      - session: []
+      tags: []
+  /api/import/systemd:
+    get:
+      operationId: systemd_scan
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemdScan'
+          description: ''
+      security:
+      - session: []
+      tags: []
+    post:
+      operationId: systemd_import
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SystemdImportRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemdImportResponse'
+          description: ''
+      security:
+      - session: []
+      tags: []
+  /api/meta:
+    get:
+      operationId: meta
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Meta'
+          description: ''
+      tags: []
+  /api/settings/env:
+    get:
+      operationId: get_settings_env
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsEnv'
+          description: ''
+      security:
+      - session: []
+      tags: []
+  /api/stream:
+    get:
+      operationId: stream_events
+      responses:
+        '200':
+          description: SSE stream with events snapshot, state and deploy
+      security:
+      - session: []
+      summary: 'Unified live SSE stream for the dashboard: snapshot immediately and
+        every 2s, state changes,
+
+        and deploy status events.'
+      tags: []
+  /api/tokens:
+    get:
+      operationId: list_tokens
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/ApiToken'
+                type: array
+          description: ''
+      security:
+      - session: []
+      tags: []
+    post:
+      operationId: create_token
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApiTokenCreate'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiTokenCreated'
+          description: ''
+      security:
+      - session: []
+      tags: []
+  /api/tokens/{id}:
+    delete:
+      operationId: delete_token
+      parameters:
+      - description: token id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+          description: ''
+      security:
+      - session: []
+      tags: []

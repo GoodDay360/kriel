@@ -1,0 +1,69 @@
+[package]
+name = "kriel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lightweight self-hosted PaaS: plain processes, built-in proxy, web dashboard"
+
+[lib]
+name = "kriel"
+path = "src/lib.rs"
+
+[[bin]]
+name = "kriel"
+path = "src/main.rs"
+
+[dependencies]
+axum.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+tower.workspace = true
+futures-util.workspace = true
+async-stream.workspace = true
+bytes.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+argon2.workspace = true
+rand.workspace = true
+aes-gcm.workspace = true
+sha2.workspace = true
+hex.workspace = true
+base64.workspace = true
+dotenvy.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+rust-embed.workspace = true
+mime_guess.workspace = true
+zip.workspace = true
+flate2.workspace = true
+tar.workspace = true
+lzma-rs.workspace = true
+object.workspace = true
+utoipa.workspace = true
+url.workspace = true
+rustls.workspace = true
+rustls-rustcrypto.workspace = true
+tokio-rustls.workspace = true
+webpki-roots.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+sysinfo.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Console", "Win32_Security", "Win32_System_SystemInformation"] }
+windows-service = "0.7"
+
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+reqwest.workspace = true
+zip.workspace = true

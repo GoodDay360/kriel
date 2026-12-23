@@ -1,0 +1,18 @@
+# dependencies / build output
+node_modules/
+frontend/dist/
+backend/web-dist/
+backend/target/
+target/
+*.log
+.DS_Store
+
+# real env files (never commit); templates are committed
+backend/.env
+frontend/.env
+.env
+kriel-data/
+tmp/
+
+# graphify local knowledge graph
+graphify-out/

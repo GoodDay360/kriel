@@ -1,0 +1,55 @@
+# Kriel systemd unit (Linux).
+#
+# Layout used by install.sh and the README:
+#   /opt/kriel/kriel        single static binary
+#   /opt/kriel/.env         configuration (created from backend/.env.template)
+#   /opt/kriel/kriel.service  copy of this file
+#
+# Install (after running install.sh, which copies the files to /opt/kriel):
+#   sudo useradd --system --user-group --home-dir /opt/kriel --shell /usr/sbin/nologin kriel
+#   sudo chown -R kriel:kriel /opt/kriel
+#   sudo cp /opt/kriel/kriel.service /etc/systemd/system/kriel.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now kriel.service
+#   journalctl -u kriel -f
+#
+# If you installed to a different directory, update WorkingDirectory=,
+# EnvironmentFile= and ExecStart= below (and the User=/Group= if desired).
+#
+# Kriel manages app processes itself in its own process tree. Do not create a
+# systemd unit or container per app. On stop, systemd sends SIGTERM to Kriel,
+# which gracefully stops its apps within TimeoutStopSec; KillMode=mixed then
+# SIGKILLs anything left over.
+
+[Unit]
+Description=Kriel app platform (dashboard, API and app proxy)
+Documentation=https://github.com/Goodday360/kriel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Dedicated unprivileged user. Create it first or change User=/Group=.
+User=kriel
+Group=kriel
+WorkingDirectory=/opt/kriel
+# Points at the backend .env installed by install.sh. Real environment variables
+# take precedence inside Kriel; systemd loads this file into the environment.
+EnvironmentFile=/opt/kriel/.env
+ExecStart=/opt/kriel/kriel
+# Restart on crashes/non-zero exit; RestartSec avoids a tight crash loop.
+Restart=on-failure
+RestartSec=2
+# SIGTERM only to the main process, then SIGKILL remaining children after timeout.
+KillMode=mixed
+TimeoutStopSec=30
+
+# Optional hardening if your deployments do not need them (commented by default
+# because Kriel may need to write its data folder and start apps with more rights):
+# NoNewPrivileges=true
+# PrivateTmp=true
+# ProtectSystem=full
+# ReadWritePaths=/opt/kriel /var/lib/kriel
+
+[Install]
+WantedBy=multi-user.target

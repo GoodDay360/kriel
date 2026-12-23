@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.kriel.kriel</string>
+
+  <!-- launchd has no EnvironmentFile directive; Kriel reads its .env through
+       the env-file command line flag. install.sh writes /opt/kriel/.env from
+       backend/.env.template. -->
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/kriel/kriel</string>
+    <string>--env-file</string>
+    <string>/opt/kriel/.env</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>/opt/kriel</string>
+
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>2</integer>
+
+  <!-- System LaunchDaemon logs. Create /usr/local/var/log if it does not exist
+       (install.sh tries to create it when run with sufficient permissions). -->
+  <key>StandardOutPath</key>
+  <string>/usr/local/var/log/kriel.log</string>
+  <key>StandardErrorPath</key>
+  <string>/usr/local/var/log/kriel.log</string>
+
+  <!-- Optional: run as an unprivileged user instead of root. Create the user
+       first and make /opt/kriel (and KRIEL_DATA_DIR) writable by it.
+  <key>UserName</key>
+  <string>_kriel</string>
+  <key>GroupName</key>
+  <string>_kriel</string>
+  -->
+
+  <!-- Install as a system daemon:
+       sudo cp /opt/kriel/com.kriel.kriel.plist /Library/LaunchDaemons/com.kriel.kriel.plist
+       sudo chown root:wheel /Library/LaunchDaemons/com.kriel.kriel.plist
+       sudo chmod 644 /Library/LaunchDaemons/com.kriel.kriel.plist
+       sudo launchctl bootstrap system /Library/LaunchDaemons/com.kriel.kriel.plist
+       # stop/remove:
+       sudo launchctl bootout system /Library/LaunchDaemons/com.kriel.kriel.plist
+  -->
+</dict>
+</plist>

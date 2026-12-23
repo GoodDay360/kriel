@@ -1,0 +1,9 @@
+[package]
+name = "kriel-testapp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "kriel-testapp"
+path = "src/main.rs"

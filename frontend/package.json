@@ -1,0 +1,32 @@
+{
+  "name": "kriel-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "prebuild": "node scripts/check-env.mjs",
+    "build": "tsc --noEmit && vite build",
+    "check:env": "node scripts/check-env.mjs",
+    "test": "vitest run",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@kobalte/core": "^0.13.10",
+    "@tanstack/solid-query": "^5.90.0",
+    "solid-js": "^1.9.5",
+    "uplot": "^1.6.32"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/node": "^24.0.0",
+    "happy-dom": "^21.0.4",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.8.0",
+    "vite": "^7.0.0",
+    "vite-plugin-solid": "^2.11.6",
+    "vite-plugin-webfont-dl": "^3.11.0",
+    "vitest": "^3.2.0"
+  }
+}

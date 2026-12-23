@@ -1,0 +1,109 @@
+# Kriel deployment mode 3: Docker Compose.
+#
+# Default stack: only the `kriel` service - one container, embedded frontend,
+# apps as plain processes inside that same container.
+#
+#   cp backend/.env.template backend/.env    # then edit backend/.env
+#   docker compose up -d --build
+#   open http://127.0.0.1:8080
+#
+# Container caveats (see README "Deployment mode 3"):
+# - Kriel never creates containers for apps and does not use the Docker socket.
+# - Keep KRIEL_PUBLIC_PORT_RANGE inside the mapped range 4000-4099, or extend
+#   the `ports:` mapping below. Only app public ports inside the range mapped
+#   here are reachable from the host; other apps are not exposed.
+# - The "existing path" deploy source refers to paths inside the container.
+#   Bind-mount host folders/executables (commented example below) to use them.
+# - Host metrics (CPU, memory, disk, load, temperature) show the container's
+#   view rather than the whole host, and memory/CPU limits are affected by the
+#   container's own cgroup limits.
+# - For always-on production deployments, prefer the native binary with
+#   systemd / launchd / Windows service unless you specifically want Kriel
+#   contained.
+#
+# Optional separate-services variant (deployment mode 2 in Compose) is at the
+# bottom of the `services:` block, fully commented out. Do not run it together
+# with `kriel`: both publish host ports 8080 and 4000-4099. To switch, comment
+# out the `kriel` service above and uncomment the `kriel-backend` and
+# `kriel-frontend` blocks below.
+
+services:
+  kriel:
+    build:
+      context: .
+      # Default target is the final static-scratch stage.
+    init: true
+    env_file:
+      - backend/.env
+    environment:
+      # Override values from backend/.env: listen on all container interfaces
+      # and keep persistent state on the named volume.
+      KRIEL_DASHBOARD_ADDR: 0.0.0.0:8080
+      KRIEL_DATA_DIR: /data
+    ports:
+      - "8080:8080"
+      # Must cover KRIEL_PUBLIC_PORT_RANGE (default 4000-4099).
+      - "4000-4099:4000-4099"
+    volumes:
+      - kriel-data:/data
+      # Example: expose host executables/folders to the "existing path" deploy
+      # source. Enter the in-container path (e.g. /opt/host-apps/myapp) in the UI.
+      # - /opt/host-apps:/opt/host-apps:ro
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+  # --------------------------------------------------------------------------
+  # OPTIONAL separate-services variant (mode 2): one backend + one nginx
+  # frontend. Keep the indentation when uncommenting (these are services).
+  #
+  #   kriel-backend  - Kriel with KRIEL_SERVE_FRONTEND=false, API on :8080
+  #   kriel-frontend - the Dockerfile `frontend` stage (nginx:alpine) serving
+  #                    frontend/dist built with VITE_API_BASE_URL=http://localhost:8080
+  #
+  # The browser loads http://localhost:3000 and calls the API at
+  # http://localhost:8080, which is cross-origin. Cross-origin sessions need
+  # KRIEL_CORS_ORIGINS and SameSite=None; Secure cookies, and production
+  # traffic must be HTTPS. Kriel enables the cookie flags automatically when
+  # KRIEL_CORS_ORIGINS is set. Chrome/Firefox treat http://localhost as a
+  # secure context and may accept the Secure cookie over plain HTTP for local
+  # testing, but Safari and non-browser clients often do not: if login fails
+  # locally, run this behind HTTPS (TLS reverse proxy or tunnel). For
+  # production prefer a single origin (mode 1 embedded, or nginx reverse-
+  # proxying /api to the backend on one HTTPS origin).
+  # --------------------------------------------------------------------------
+  # kriel-backend:
+  #   build:
+  #     context: .
+  #   init: true
+  #   env_file:
+  #     - backend/.env
+  #   environment:
+  #     KRIEL_DASHBOARD_ADDR: 0.0.0.0:8080
+  #     KRIEL_DATA_DIR: /data
+  #     KRIEL_SERVE_FRONTEND: "false"
+  #     KRIEL_CORS_ORIGINS: http://localhost:3000
+  #     # Cookie flags are automatic when unset: Secure=true, SameSite=None.
+  #     # KRIEL_COOKIE_SECURE: "true"
+  #     # KRIEL_COOKIE_SAMESITE: "None"
+  #   ports:
+  #     - "8080:8080"
+  #     - "4000-4099:4000-4099"
+  #   volumes:
+  #     - kriel-data:/data
+  #   restart: unless-stopped
+  #   stop_grace_period: 30s
+  #
+  # kriel-frontend:
+  #   build:
+  #     context: .
+  #     target: frontend
+  #     args:
+  #       VITE_API_BASE_URL: http://localhost:8080
+  #   ports:
+  #     - "3000:80"
+  #   depends_on:
+  #     - kriel-backend
+  #   restart: unless-stopped
+
+volumes:
+  kriel-data:
