@@ -104,7 +104,10 @@ function DeployLogView(props: { deploy: Deploy | undefined; loading?: boolean })
                 {(l) => (
                   <div class="log-line" data-stream="stdout">
                     <span class="log-ts">{formatTime(l.at)}</span>
-                    <span class="log-text flex-1 min-w-0" style={{ color: /error|fail|fatal/i.test(l.line) ? "var(--ctp-red)" : undefined }}>
+                    <span
+                      class="log-text flex-1 min-w-0"
+                      style={{ color: deploy().status === "failed" && /error|fail|fatal/i.test(l.line) ? "var(--ctp-red)" : undefined }}
+                    >
                       {l.line}
                     </span>
                   </div>

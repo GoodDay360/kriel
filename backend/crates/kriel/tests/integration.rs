@@ -925,6 +925,9 @@ async fn deploy_fixed_port_fallback_stops_old_and_replaces() {
     assert!(log_text.contains("could not bind its fixed port"), "fallback should detect the bind conflict: {log_text}");
     assert!(log_text.contains("stopping previous process"), "fallback should stop old process: {log_text}");
     assert!(log_text.contains("replacement candidate started"), "fallback should retry on internal port: {log_text}");
+    assert!(log_text.contains("retrying automatically"), "fallback should explain the auto retry: {log_text}");
+    assert!(!log_text.to_ascii_lowercase().contains("failed"), "successful recovered deploy log should not say failed: {log_text}");
+    assert!(!log_text.to_ascii_lowercase().contains("error"), "successful recovered deploy log should not say error: {log_text}");
     assert!(!log_text.contains("previous release stays active"), "old must not keep serving after fallback: {log_text}");
     let detail2 = s.wait_state(&id, &["healthy"], Duration::from_secs(8)).await;
     let pid2 = detail2["runtime"]["pid"].as_u64().unwrap();

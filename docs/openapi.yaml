@@ -1564,7 +1564,7 @@ info:
     identifier: MIT
     name: MIT
   title: Kriel API
-  version: 0.2.11
+  version: 0.2.12
 openapi: 3.1.0
 paths:
   /api/apps:

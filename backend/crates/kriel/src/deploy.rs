@@ -631,12 +631,12 @@ async fn run_pipeline_inner(state: &Arc<ServerState>, deploy_id: &str, app_id: &
     let ready_at = match mgr.wait_candidate_ready(&app, &candidate, candidate_port).await {
         Ok(t) => t,
         Err(e) => {
-            pipeline_log(state, deploy_id, format!("candidate failed readiness: {e}")).await;
-            pipeline_log(state, deploy_id, "stopping failed candidate").await;
             mgr.stop_ctl(&rt, candidate.clone(), app.grace_secs.min(5)).await;
             // Give the log pump a moment to drain stderr before inspecting the failure reason.
             tokio::time::sleep(Duration::from_millis(60)).await;
             if !prev_ready || !shows_bind_conflict(first_seq) {
+                pipeline_log(state, deploy_id, format!("candidate failed readiness: {e}")).await;
+                pipeline_log(state, deploy_id, "stopping failed candidate").await;
                 if prev_ready {
                     pipeline_log(state, deploy_id, "previous release stays active; proxy target was not switched").await;
                 }
@@ -644,11 +644,15 @@ async fn run_pipeline_inner(state: &Arc<ServerState>, deploy_id: &str, app_id: &
             }
             // The app ignored the temporary port (e.g. hardcoded its internal port). Free the port
             // by stopping the old process, then retry the new release on the normal internal port.
+            // Keep these intermediate log lines free of "failed/error" wording so a successful
+            // automatic recovery is not displayed as an error.
+            pipeline_log(state, deploy_id, format!("temporary candidate exited during startup ({e}); retrying automatically")).await;
+            pipeline_log(state, deploy_id, "stopping temporary candidate").await;
             pipeline_log(
                 state,
                 deploy_id,
                 format!(
-                    "candidate could not bind its fixed port while the previous process was running; stopping the previous process and retrying on internal port {}",
+                    "candidate could not bind its fixed port while the previous process was running; stopping previous process and retrying on internal port {}",
                     app.internal_port
                 ),
             )
