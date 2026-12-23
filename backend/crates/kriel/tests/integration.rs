@@ -886,6 +886,56 @@ async fn deploys_archive_entrypoint_rollback_failure_and_pruning() {
 }
 
 // ============================================================================
+// Test 3b: deploy fallback when the app ignores PORT and hardcodes its port.
+// Candidate on the temporary port hits EADDRINUSE; Kriel must stop the old
+// process automatically and retry the new release on the normal internal port.
+// ============================================================================
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deploy_fixed_port_fallback_stops_old_and_replaces() {
+    let s = TestServer::start(&[]).await;
+    let pub_port = s.public_range.0 + 4;
+    let int_port = s.internal_range.0 + 4;
+    let app = s
+        .create_app(json!({
+            "name": "fixedport", "public_port": pub_port, "internal_port": int_port, "proxy_mode": "http",
+            "idle_sleep": false, "health_type": "tcp", "start_timeout_secs": 10, "grace_secs": 2,
+            "restart_policy": "on-failure",
+            "env": [{"key": "BIND_PORT", "value": int_port.to_string(), "is_secret": false}]
+        }))
+        .await;
+    let id = start_ok(&app).await;
+    let bin = testapp_bin();
+
+    let (st, dep1) = s.deploy_path(&id, &bin).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "deploy v1: {dep1}");
+    let d1 = s.wait_deploy(&id, dep1["id"].as_str().unwrap()).await;
+    assert_eq!(d1["status"], "succeeded", "v1 deploy failed: {d1}\nlogs:\n{}", s.logs());
+    let detail1 = s.wait_state(&id, &["healthy"], Duration::from_secs(8)).await;
+    let pid1 = detail1["runtime"]["pid"].as_u64().unwrap();
+    let (code, body, _) = s.public_get(pub_port, "/").await.expect("public GET v1");
+    assert_eq!(code, StatusCode::OK);
+    assert!(body.contains("kriel-testapp"));
+
+    let (st, dep2) = s.deploy_path(&id, &bin).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "deploy v2: {dep2}");
+    let d2 = s.wait_deploy(&id, dep2["id"].as_str().unwrap()).await;
+    assert_eq!(d2["status"], "succeeded", "v2 fixed-port deploy should auto-stop old and succeed: {d2}\nlogs:\n{}", s.logs());
+    let log_text: String = d2["log"].as_array().unwrap().iter().filter_map(|l| l["line"].as_str()).collect::<Vec<_>>().join("\n");
+    assert!(log_text.contains("temporary internal port"), "deploy log: {log_text}");
+    assert!(log_text.contains("could not bind its fixed port"), "fallback should detect the bind conflict: {log_text}");
+    assert!(log_text.contains("stopping previous process"), "fallback should stop old process: {log_text}");
+    assert!(log_text.contains("replacement candidate started"), "fallback should retry on internal port: {log_text}");
+    assert!(!log_text.contains("previous release stays active"), "old must not keep serving after fallback: {log_text}");
+    let detail2 = s.wait_state(&id, &["healthy"], Duration::from_secs(8)).await;
+    let pid2 = detail2["runtime"]["pid"].as_u64().unwrap();
+    assert_ne!(pid1, pid2, "new process must replace the old process");
+    assert_eq!(detail2["runtime"]["current_release_version"], 2);
+    let (code, body, _) = s.public_get(pub_port, "/").await.expect("public GET v2");
+    assert_eq!(code, StatusCode::OK);
+    assert!(body.contains("kriel-testapp"));
+}
+
+// ============================================================================
 // Test 4: embedded frontend, live SSE updates, log SSE already in test 2,
 // 10s metrics collection + percentiles + status codes + host metrics.
 // ============================================================================

@@ -18,7 +18,9 @@ fn main() {
         std::thread::sleep(Duration::from_millis(delay));
     }
     let host = std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".into());
-    let listener = match TcpListener::bind((host.as_str(), port)) {
+    // Optional fixed-port test mode: simulate apps that ignore the injected PORT.
+    let bind_port: u16 = std::env::var("BIND_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(port);
+    let listener = match TcpListener::bind((host.as_str(), bind_port)) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("kriel-testapp: bind failed: {e}");
@@ -27,7 +29,7 @@ fn main() {
     };
     let echo = std::env::var("MODE").map(|m| m == "echo").unwrap_or(false);
     let args: Vec<String> = std::env::args().skip(1).collect();
-    eprintln!("kriel-testapp: listening on {host}:{port} echo={echo} args={args:?}");
+    eprintln!("kriel-testapp: listening on {host}:{bind_port} (PORT={port}) echo={echo} args={args:?}");
     for stream in listener.incoming() {
         match stream {
             Ok(s) => {

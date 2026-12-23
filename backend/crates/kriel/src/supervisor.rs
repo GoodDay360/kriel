@@ -1463,6 +1463,19 @@ impl AppManager {
         self.set_state(rt, final_state, Some(reason.into()));
     }
 
+    /// Called by a deploy fallback after it had to stop the previous process and the replacement
+    /// still failed to start. Marks the app crashed and applies the normal restart policy so the
+    /// previous release is brought back automatically.
+    pub fn deploy_fallback_failed(self: &Arc<Self>, state: &Arc<ServerState>, rt: &Arc<AppRuntime>, app: &AppRecord, reason: &str) {
+        Self::clear_status_for_stop(rt);
+        rt.target_port.store(app.internal_port, Ordering::Relaxed);
+        if app.desired_state == DesiredState::Running && app.restart_policy != RestartPolicy::Never {
+            let _ = self.schedule_restart(state, rt, app, true, reason);
+        } else {
+            self.set_state(rt, AppState::Crashed, Some(reason.to_string()));
+        }
+    }
+
     /// Stop the app's idle-sleep timer by recording activity (used after deploy keeps it running).
     pub fn touch(&self, rt: &Arc<AppRuntime>) {
         rt.touch_activity(now_ms());

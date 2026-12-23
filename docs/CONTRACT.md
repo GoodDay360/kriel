@@ -207,7 +207,10 @@ Upload without `kind`: `.zip`, `.tar.gz`, `.tgz`, `.tar.xz` => archive, else exe
 If an archive has more than one compatible executable and `entrypoint` was not chosen, commit fails with
 `400 entrypoint_required` and `details.executables` (the UI picks from the `UploadInfo` listing first).
 Deploy semantics: if app is running, start candidate on a temporary internal port, wait ready, switch proxy
-target, stop old process. On failure the old process keeps serving and deploy is `failed`.
+target, stop old process. On failure the old process keeps serving and deploy is `failed`, except when the
+candidate exited on a port bind conflict (`Address already in use`): then Kriel stops the old process and retries
+the candidate on the normal internal port, promoting it on success (or marking crashed and applying the restart
+policy to restore the previous release if the retry fails).
 If not running: start candidate, wait ready, then leave running (or asleep if app was asleep; stopped stays stopped).
 
 ## Logs, metrics, events

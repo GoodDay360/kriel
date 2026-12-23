@@ -3,6 +3,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use serde_json::json;
@@ -601,7 +602,7 @@ async fn run_pipeline_inner(state: &Arc<ServerState>, deploy_id: &str, app_id: &
     // 2. Start candidate while old process (if any) keeps serving.
     let prev_state = rt.state_name();
     let prev_ready = rt.is_ready();
-    let candidate_port = if prev_ready {
+    let mut candidate_port = if prev_ready {
         let p = mgr.pick_temp_port(state, &[app.internal_port]).ok_or_else(|| "no free internal port available for the zero-downtime candidate".to_string())?;
         pipeline_log(state, deploy_id, format!("previous process keeps serving while candidate starts on temporary internal port {p}")).await;
         p
@@ -609,21 +610,82 @@ async fn run_pipeline_inner(state: &Arc<ServerState>, deploy_id: &str, app_id: &
         pipeline_log(state, deploy_id, format!("app is {}; starting candidate on internal port {}", prev_state.as_str(), app.internal_port)).await;
         app.internal_port
     };
-    let candidate = mgr
+    let last_log_seq = || rt.logs.tail(None, None, 1, None).last().map(|l| l.seq).unwrap_or(0);
+    let shows_bind_conflict = |since_seq: u64| -> bool {
+        rt.logs.tail(None, None, 5000, Some(since_seq)).iter().any(|l| {
+            let s = l.line.to_ascii_lowercase();
+            s.contains("address already in use")
+                || s.contains("address in use")
+                || s.contains("eaddrinuse")
+                || s.contains("os error 98")
+                || s.contains("os error 10048")
+        })
+    };
+    let first_seq = last_log_seq();
+    let mut candidate = mgr
         .spawn_candidate(state, &app, &rt, &release, candidate_port, "deploy")
         .await
         .map_err(|e| format!("could not start new release: {e}"))?;
     pipeline_log(state, deploy_id, format!("candidate process started (pid {})", candidate.pid)).await;
+    let mut stopped_old_for_retry = false;
     let ready_at = match mgr.wait_candidate_ready(&app, &candidate, candidate_port).await {
         Ok(t) => t,
         Err(e) => {
             pipeline_log(state, deploy_id, format!("candidate failed readiness: {e}")).await;
             pipeline_log(state, deploy_id, "stopping failed candidate").await;
             mgr.stop_ctl(&rt, candidate.clone(), app.grace_secs.min(5)).await;
-            if prev_ready {
-                pipeline_log(state, deploy_id, "previous release stays active; proxy target was not switched").await;
+            // Give the log pump a moment to drain stderr before inspecting the failure reason.
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            if !prev_ready || !shows_bind_conflict(first_seq) {
+                if prev_ready {
+                    pipeline_log(state, deploy_id, "previous release stays active; proxy target was not switched").await;
+                }
+                return Err(e);
             }
-            return Err(e);
+            // The app ignored the temporary port (e.g. hardcoded its internal port). Free the port
+            // by stopping the old process, then retry the new release on the normal internal port.
+            pipeline_log(
+                state,
+                deploy_id,
+                format!(
+                    "candidate could not bind its fixed port while the previous process was running; stopping the previous process and retrying on internal port {}",
+                    app.internal_port
+                ),
+            )
+            .await;
+            if let Some(old) = mgr.take_current_process(&rt) {
+                pipeline_log(state, deploy_id, format!("stopping previous process (pid {}) with {}s grace", old.pid, app.grace_secs)).await;
+                mgr.stop_ctl(&rt, old.clone(), app.grace_secs).await;
+                pipeline_log(state, deploy_id, format!("previous process (pid {}) stopped", old.pid)).await;
+            }
+            stopped_old_for_retry = true;
+            rt.target_port.store(app.internal_port, Ordering::Relaxed);
+            candidate_port = app.internal_port;
+            let retry = match mgr.spawn_candidate(state, &app, &rt, &release, candidate_port, "deploy").await {
+                Ok(c) => c,
+                Err(e2) => {
+                    let msg = format!("could not start new release after stopping the previous process: {e2}");
+                    pipeline_log(state, deploy_id, format!("replacement candidate failed to start: {e2}")).await;
+                    state.manager.deploy_fallback_failed(state, &rt, &app, &msg);
+                    return Err(format!("{e2} (first attempt while previous process was running: {e})"));
+                }
+            };
+            pipeline_log(state, deploy_id, format!("replacement candidate started on internal port {candidate_port} (pid {})", retry.pid)).await;
+            match mgr.wait_candidate_ready(&app, &retry, candidate_port).await {
+                Ok(t) => {
+                    candidate = retry;
+                    t
+                }
+                Err(e2) => {
+                    pipeline_log(state, deploy_id, format!("replacement candidate failed readiness: {e2}")).await;
+                    pipeline_log(state, deploy_id, "stopping failed candidate").await;
+                    mgr.stop_ctl(&rt, retry.clone(), app.grace_secs.min(5)).await;
+                    let msg = format!("release failed to start after stopping the previous process: {e2}");
+                    pipeline_log(state, deploy_id, "previous process was already stopped; reapplying restart policy to restore it").await;
+                    state.manager.deploy_fallback_failed(state, &rt, &app, &msg);
+                    return Err(format!("{e2} (first attempt while previous process was running: {e})"));
+                }
+            }
         }
     };
     let cold = (ready_at - candidate.started_at).max(0);
@@ -632,11 +694,15 @@ async fn run_pipeline_inner(state: &Arc<ServerState>, deploy_id: &str, app_id: &
     // From here on the candidate is either promoted or explicitly stopped; no `?` before that.
     if let Err(e) = state.db.set_current_release(app_id, Some(&release.id)) {
         mgr.stop_ctl(&rt, candidate.clone(), app.grace_secs.min(5)).await;
+        if stopped_old_for_retry {
+            let msg = format!("cannot record active release after stopping the previous process: {e}");
+            state.manager.deploy_fallback_failed(state, &rt, &app, &msg);
+        }
         return Err(format!("cannot record active release: {e}"));
     }
     let final_health_state = if app.health_type == HealthType::None { AppState::Running } else { AppState::Healthy };
 
-    if prev_ready {
+    if prev_ready && !stopped_old_for_retry {
         // Zero-downtime-ish swap: switch proxy target, promote the new process, then stop the old one.
         rt.target_port.store(candidate_port, Ordering::Relaxed);
         let old = mgr.take_current_process(&rt);
@@ -659,6 +725,26 @@ async fn run_pipeline_inner(state: &Arc<ServerState>, deploy_id: &str, app_id: &
         }
         // If the old process had failed and the candidate port is temporary, restarting later will use
         // the canonical internal_port; target_port stays on the working candidate port meanwhile.
+    } else if stopped_old_for_retry {
+        // The old process was already stopped to free the fixed internal port; promote the replacement.
+        rt.target_port.store(app.internal_port, Ordering::Relaxed);
+        mgr.promote_candidate(
+            &rt,
+            &app,
+            candidate.clone(),
+            ready_at,
+            &release,
+            final_health_state,
+            &format!("deployed release v{}; replaced previous process after stopping it to free the internal port", release.version),
+            true,
+        )
+        .await;
+        pipeline_log(
+            state,
+            deploy_id,
+            format!("release v{} is now serving on public port {} (previous process replaced)", release.version, app.public_port),
+        )
+        .await;
     } else if app.desired_state == DesiredState::Stopped {
         // Validate the release, then leave the app stopped with the new active release.
         mgr.stop_ctl(&rt, candidate.clone(), app.grace_secs.min(5)).await;
