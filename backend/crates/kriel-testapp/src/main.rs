@@ -26,15 +26,17 @@ fn main() {
         }
     };
     let echo = std::env::var("MODE").map(|m| m == "echo").unwrap_or(false);
-    eprintln!("kriel-testapp: listening on {host}:{port} echo={echo}");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    eprintln!("kriel-testapp: listening on {host}:{port} echo={echo} args={args:?}");
     for stream in listener.incoming() {
         match stream {
             Ok(s) => {
+                let args = args.clone();
                 std::thread::spawn(move || {
                     if echo {
                         handle_echo(s);
                     } else {
-                        handle_http(s);
+                        handle_http(s, &args);
                     }
                 });
             }
@@ -105,7 +107,7 @@ fn json_escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")
 }
 
-fn handle_http(mut stream: TcpStream) {
+fn handle_http(mut stream: TcpStream, args: &[String]) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let Some((method, path, headers, _body)) = read_request(&mut stream) else { return };
     let path_only = path.split('?').next().unwrap_or("/").to_string();
@@ -124,6 +126,10 @@ fn handle_http(mut stream: TcpStream) {
             items.push(format!("\"method\":\"{}\"", json_escape(&method)));
             items.push(format!("\"path\":\"{}\"", json_escape(&path_only)));
             respond(&mut stream, "200 OK", &format!("{{{}}}", items.join(",")), "");
+        }
+        "/args" => {
+            let items: Vec<String> = args.iter().map(|a| format!("\"{}\"", json_escape(a))).collect();
+            respond(&mut stream, "200 OK", &format!("[{}]", items.join(",")), "");
         }
         "/env" => {
             let body = format!(

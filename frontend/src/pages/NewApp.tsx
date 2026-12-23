@@ -110,6 +110,7 @@ export function NewAppPage(): any {
   const [publicPort, setPublicPort] = createSignal(defaults()?.next_public_port ? String(defaults()!.next_public_port) : "");
   const [internalPort, setInternalPort] = createSignal("");
   const [proxyMode, setProxyMode] = createSignal<"http" | "tcp">("http");
+  const [argsTemplate, setArgsTemplate] = createSignal("");
   const [idleSleep, setIdleSleep] = createSignal(true);
   const [idleTimeout, setIdleTimeout] = createSignal(String(defaults()?.idle_timeout_secs ?? 600));
   const [healthType, setHealthType] = createSignal<"none" | "tcp" | "http">("tcp");
@@ -382,6 +383,7 @@ export function NewAppPage(): any {
       const body: AppCreate = {
         name: name().trim(),
         proxy_mode: proxyMode(),
+        args_template: argsTemplate().trim(),
         idle_sleep: idleSleep(),
         idle_timeout_secs: Number(idleTimeout()),
         health_type: healthType(),
@@ -869,6 +871,25 @@ export function NewAppPage(): any {
                 </div>
               )}
             </Show>
+
+            <hr class="divider" />
+
+            <div class="flex flex-col gap-3.5">
+              <div class="section-label">Executable arguments</div>
+              <Field
+                label="Arguments (optional)"
+                for="w-args"
+                hint="Extra command-line arguments for the executable. Whitespace splits arguments; quotes keep spaces. Placeholders: {port} (internal port), {host} (127.0.0.1), {data_dir}. Leave empty for none."
+              >
+                <input
+                  id="w-args"
+                  class="input mono-input"
+                  placeholder="--port {port} --data {data_dir}"
+                  value={argsTemplate()}
+                  onInput={(e) => setArgsTemplate(e.currentTarget.value)}
+                />
+              </Field>
+            </div>
 
             <hr class="divider" />
 

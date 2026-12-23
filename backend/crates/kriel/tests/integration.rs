@@ -549,7 +549,8 @@ async fn health_crash_restart_env_logs_and_state_events() {
             "name": "healthapp", "public_port": pub_port, "internal_port": int_port, "proxy_mode": "http",
             "idle_sleep": false, "health_type": "http", "health_path": "/health",
             "health_interval_secs": 1, "health_timeout_secs": 1, "health_failure_threshold": 2,
-            "restart_policy": "on-failure", "start_timeout_secs": 10, "grace_secs": 2
+            "restart_policy": "on-failure", "start_timeout_secs": 10, "grace_secs": 2,
+            "args_template": "--port {port} --data-dir {data_dir} --label \"hello world\""
         }))
         .await;
     let id = start_ok(&app).await;
@@ -561,6 +562,25 @@ async fn health_crash_restart_env_logs_and_state_events() {
     let pid1 = detail["runtime"]["pid"].as_u64().unwrap();
     let data_dir = PathBuf::from(detail["data_dir"].as_str().unwrap());
     assert!(detail["env_file_present"] == false);
+    assert_eq!(detail["args_template"], "--port {port} --data-dir {data_dir} --label \"hello world\"");
+
+    // Custom executable arguments are split shell-like (quotes keep spaces) and placeholders are rendered.
+    let (_, args_body, _) = s.public_get(pub_port, "/args").await.expect("GET /args");
+    let got_args: Value = serde_json::from_str(&args_body).expect("args json");
+    assert_eq!(
+        got_args,
+        json!(["--port", int_port.to_string(), "--data-dir", data_dir.display().to_string(), "--label", "hello world"]),
+        "custom executable arguments mismatch"
+    );
+    // Settings update can change the arguments (and clearing them is allowed).
+    let (st, patched) = s.patch(&format!("/api/apps/{id}"), json!({"args_template": "--label \"changed args\""})).await;
+    assert!(st.is_success(), "patch args_template failed: {st} {patched}");
+    let _ = s.wait_state(&id, &["healthy"], Duration::from_secs(8)).await;
+    let (_, args_body, _) = s.public_get(pub_port, "/args").await.expect("GET /args after settings change");
+    assert_eq!(serde_json::from_str::<Value>(&args_body).unwrap(), json!(["--label", "changed args"]));
+    // The settings change restarted the process; remember its pid for the crash-restart check below.
+    let detail_after_args = s.wait_state(&id, &["healthy"], Duration::from_secs(8)).await;
+    let pid1 = detail_after_args["runtime"]["pid"].as_u64().unwrap();
 
     // Crash via the app endpoint -> exit code 1 -> on-failure restarts it with backoff.
     let (code, _, _) = s.public_get(pub_port, "/crash").await.expect("crash request");

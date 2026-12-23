@@ -84,7 +84,6 @@ function validate(f: FormState): Partial<Record<keyof FormState, string>> {
   if (!positiveInt(f.grace_secs)) errs.grace_secs = "Enter seconds (0 or more).";
   if (!f.grace_secs.trim() || Number(f.grace_secs) < 0 || !Number.isInteger(Number(f.grace_secs))) errs.grace_secs = "Grace period must be 0 or more seconds.";
   if (f.env_port_var.trim() && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(f.env_port_var.trim())) errs.env_port_var = "Env var name can only contain letters, digits and underscores.";
-  if (!f.args_template.trim()) errs.args_template = "Args template is required (use {port} and/or {host}).";
   if (!f.data_dir.trim()) errs.data_dir = "Data directory is required.";
   if (f.memory_mb.trim() && !positiveInt(f.memory_mb)) errs.memory_mb = "Memory limit must be a positive integer (MiB).";
   if (f.cpu_quota_pct.trim()) {
@@ -396,10 +395,15 @@ export function SettingsTab(props: { app: AppDetail; qc: QueryClient }): any {
                     onInput={(e) => set("env_port_var", e.currentTarget.value)}
                   />
                 </Field>
-                <Field label="Args template" for="s-args" error={err("args_template")} hint="Placeholders: {port} for the internal port, {host} for the bind host.">
+                <Field
+                  label="Arguments (optional)"
+                  for="s-args"
+                  hint="Extra command-line arguments passed to the executable; leave empty for none. Whitespace splits arguments, quotes keep spaces. Placeholders: {port}, {host}, {data_dir}."
+                >
                   <input
                     id="s-args"
                     class="input mono-input"
+                    placeholder="--port {port} --data {data_dir}"
                     value={form().args_template}
                     onInput={(e) => set("args_template", e.currentTarget.value)}
                   />
