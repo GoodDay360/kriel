@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, Show } from "solid-js";
+import { createSignal, For, Index, onCleanup, Show } from "solid-js";
 import { useQueryClient } from "@tanstack/solid-query";
 import { checkExecutable, createApp, fetchDeployUrl, getDeploy, startDeploy, startPathDeploy } from "../lib/endpoints";
 import { ApiError, errorMessage, uploadDeploy } from "../lib/api";
@@ -1132,36 +1132,36 @@ export function NewAppPage(): any {
                   No environment variables. Add a row, import a .env file, or add them later in Settings (upload, paste or edit directly).
                 </div>
               </Show>
-              <For each={envRows()}>
+              <Index each={envRows()}>
                 {(row) => (
                   <div class="flex flex-wrap items-center gap-2">
                     <input
                       class="input mono-input flex-1 min-w-[140px]"
                       placeholder="KEY"
                       aria-label="Variable key"
-                      value={row.key}
-                      onInput={(e) => editEnvRow(row.id, { key: e.currentTarget.value })}
+                      value={row().key}
+                      onInput={(e) => editEnvRow(row().id, { key: e.currentTarget.value })}
                     />
                     <input
                       class="input mono-input flex-[2] min-w-[160px]"
                       placeholder="value"
                       aria-label="Variable value"
-                      value={row.value}
-                      onInput={(e) => editEnvRow(row.id, { value: e.currentTarget.value })}
+                      value={row().value}
+                      onInput={(e) => editEnvRow(row().id, { value: e.currentTarget.value })}
                     />
                     <label class="inline-flex items-center gap-1.5 text-[12px] cursor-pointer shrink-0">
                       <input
                         type="checkbox"
                         class="checkbox"
-                        checked={row.is_secret}
-                        onChange={(e) => editEnvRow(row.id, { is_secret: e.currentTarget.checked })}
+                        checked={row().is_secret}
+                        onChange={(e) => editEnvRow(row().id, { is_secret: e.currentTarget.checked })}
                       />
                       Secret
                     </label>
-                    <Button size="sm" variant="ghost" icon="trash" aria-label="Remove variable" onClick={() => removeEnvRow(row.id)} />
+                    <Button size="sm" variant="ghost" icon="trash" aria-label="Remove variable" onClick={() => removeEnvRow(row().id)} />
                   </div>
                 )}
-              </For>
+              </Index>
               <Show when={step1Error()}>
                 <div class="callout callout-danger" role="alert">
                   <Icon name="alert" size={15} class="mt-0.5 shrink-0" />

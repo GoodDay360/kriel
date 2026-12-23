@@ -1552,7 +1552,7 @@ info:
     identifier: MIT
     name: MIT
   title: Kriel API
-  version: 0.2.3
+  version: 0.2.4
 openapi: 3.1.0
 paths:
   /api/apps:
@@ -1767,6 +1767,12 @@ paths:
         required: true
         schema:
           type: string
+      - description: true/1 reveals plaintext secret values (admin session, audited)
+        in: query
+        name: reveal
+        required: false
+        schema:
+          type: string
       responses:
         '200':
           content:
@@ -1778,6 +1784,11 @@ paths:
           description: ''
       security:
       - session: []
+      summary: 'List an app''s env vars. Secret dashboard values are returned masked
+        unless `?reveal=true`
+
+        (or `?reveal=1`) is passed by an authenticated admin session; revealing is
+        audited.'
       tags: []
     put:
       operationId: put_env

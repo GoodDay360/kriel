@@ -42,7 +42,9 @@ export type IconName =
   | "history"
   | "activity"
   | "lock"
-  | "user";
+  | "user"
+  | "eye"
+  | "eye-off";
 
 // Stored as static SVG markup strings: Solid JSX elements created at module
 // scope are real DOM nodes and cannot be reused across multiple <Icon> instances.
@@ -90,6 +92,8 @@ const PATHS: Record<IconName, string> = {
   history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
   activity: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+  "eye-off": '<path d="m3 3 18 18"/><path d="M10.6 5.2A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.3 6.7C3.6 8.5 2 12 2 12s3.5 7 10 7c1.6 0 3-.4 4.3-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
 };
 

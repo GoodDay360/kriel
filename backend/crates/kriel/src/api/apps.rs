@@ -577,18 +577,19 @@ fn read_data_env_file(data_dir: &str) -> BTreeMap<String, String> {
     map
 }
 
-fn list_env_impl(state: &ServerState, app: &AppRecord) -> Result<Vec<EnvVar>, ApiError> {
+fn list_env_impl(state: &ServerState, app: &AppRecord, reveal: bool) -> Result<Vec<EnvVar>, ApiError> {
     let file_env = read_data_env_file(&app.data_dir);
     let mut out = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for (k, enc, secret) in state.db.get_app_env(&app.id)? {
         let val = state.crypto.decrypt(&enc).ok_or_else(|| ApiError::internal(format!("cannot decrypt env var '{k}' (wrong KRIEL_SECRET_KEY?)")))?;
         let in_file = file_env.contains_key(&k);
+        let hide = secret && !reveal;
         out.push(EnvVar {
             key: k.clone(),
-            value: if secret { MASK.to_string() } else { val },
+            value: if hide { MASK.to_string() } else { val },
             is_secret: secret,
-            masked: secret,
+            masked: hide,
             source: if in_file { "both".into() } else { "dashboard".into() },
         });
         seen.insert(k);
@@ -602,10 +603,24 @@ fn list_env_impl(state: &ServerState, app: &AppRecord) -> Result<Vec<EnvVar>, Ap
     Ok(out)
 }
 
-#[utoipa::path(get, path = "/api/apps/{id}/env", params(("id" = String, Path, description = "app id")), responses((status = 200, body = Vec<EnvVar>)), security(("session" = [])))]
-pub async fn get_env(State(state): State<Arc<ServerState>>, Path(id): Path<String>, _auth: AuthCtx) -> Result<Json<Vec<EnvVar>>, ApiError> {
+#[derive(Deserialize, Default)]
+pub struct EnvRevealQuery {
+    pub reveal: Option<String>,
+}
+
+/// List an app's env vars. Secret dashboard values are returned masked unless `?reveal=true`
+/// (or `?reveal=1`) is passed by an authenticated admin session; revealing is audited.
+#[utoipa::path(get, path = "/api/apps/{id}/env", params(("id" = String, Path, description = "app id"), ("reveal" = Option<String>, Query, description = "true/1 reveals plaintext secret values (admin session, audited)")), responses((status = 200, body = Vec<EnvVar>)), security(("session" = [])))]
+pub async fn get_env(State(state): State<Arc<ServerState>>, Path(id): Path<String>, Query(q): Query<EnvRevealQuery>, auth: AuthCtx) -> Result<Json<Vec<EnvVar>>, ApiError> {
     let app = state.db.get_app(&id)?.ok_or_else(|| ApiError::not_found("app not found"))?;
-    Ok(Json(list_env_impl(&state, &app)?))
+    let reveal = matches!(q.reveal.as_deref().map(str::trim), Some("true") | Some("1") | Some("yes"));
+    if reveal {
+        require_admin(&auth)?;
+        state.audit(&auth.actor, "env.revealed", &app.name, "revealed plaintext secret environment variables via GET /env?reveal=true");
+        Ok(Json(list_env_impl(&state, &app, true)?))
+    } else {
+        Ok(Json(list_env_impl(&state, &app, false)?))
+    }
 }
 
 #[utoipa::path(put, path = "/api/apps/{id}/env", params(("id" = String, Path, description = "app id")), request_body = AppEnvUpdate, responses((status = 200, body = Vec<EnvVar>)), security(("session" = [])))]
@@ -628,7 +643,7 @@ pub async fn put_env(State(state): State<Arc<ServerState>>, Path(id): Path<Strin
         tracing::warn!("env saved but app '{}' failed to restart: {e}", app.name);
     }
     let app = state.db.get_app(&id)?.ok_or_else(|| ApiError::not_found("app not found"))?;
-    Ok(Json(list_env_impl(&state, &app)?))
+    Ok(Json(list_env_impl(&state, &app, false)?))
 }
 
 #[utoipa::path(post, path = "/api/apps/{id}/env/import", params(("id" = String, Path, description = "app id")), request_body = EnvImport, responses((status = 200, body = Vec<EnvVar>)), security(("session" = [])))]
@@ -666,7 +681,7 @@ pub async fn import_env(State(state): State<Arc<ServerState>>, Path(id): Path<St
         tracing::warn!("env imported but app '{}' failed to restart: {e}", app.name);
     }
     let app = state.db.get_app(&id)?.ok_or_else(|| ApiError::not_found("app not found"))?;
-    Ok(Json(list_env_impl(&state, &app)?))
+    Ok(Json(list_env_impl(&state, &app, false)?))
 }
 
 fn format_env_value(v: &str) -> String {

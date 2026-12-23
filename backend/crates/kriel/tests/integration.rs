@@ -618,6 +618,19 @@ async fn health_crash_restart_env_logs_and_state_events() {
     let secret_entry = env_list.as_array().unwrap().iter().find(|e| e["key"] == "MY_SECRET").unwrap();
     assert_eq!(secret_entry["value"], "••••••••");
     assert_eq!(secret_entry["masked"], true);
+    // The eye button's reveal request returns the real secret and is audited; the default listing stays masked.
+    let (st, revealed) = s.get(&format!("/api/apps/{id}/env?reveal=true")).await;
+    assert_eq!(st, StatusCode::OK);
+    let shown = revealed.as_array().unwrap().iter().find(|e| e["key"] == "MY_SECRET").unwrap();
+    assert_eq!(shown["value"], "s3cret-value");
+    assert_eq!(shown["masked"], false);
+    let (_, still_masked) = s.get(&format!("/api/apps/{id}/env")).await;
+    assert_eq!(still_masked.as_array().unwrap().iter().find(|e| e["key"] == "MY_SECRET").unwrap()["value"], "••••••••");
+    let audit_reveal = s.get_ok("/api/audit?limit=50").await;
+    assert!(
+        audit_reveal.as_array().unwrap().iter().any(|e| e["action"] == "env.revealed"),
+        "revealing secrets must be written to the audit log"
+    );
     let detail = s.wait_state(&id, &["healthy"], Duration::from_secs(8)).await;
     assert_ne!(detail["runtime"]["pid"].as_u64(), Some(pid2), "env change should restart running app");
     let (_, env_body, _) = s.public_get(pub_port, "/env").await.expect("/env");

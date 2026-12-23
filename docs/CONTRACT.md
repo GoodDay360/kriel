@@ -161,7 +161,7 @@ EnvVar { key: string, value: string, is_secret: boolean, masked: boolean, source
 ```
 | Method | Path | Body | Response |
 |---|---|---|---|
-| GET | `/api/apps/{id}/env` | – | `EnvVar[]` (dashboard vars + data-file-only vars; values masked if secret) |
+| GET | `/api/apps/{id}/env` | – | `EnvVar[]` (dashboard vars + data-file-only vars; secret values masked by default). `?reveal=true` (admin session only, audited as `env.revealed`) returns real secret values with `masked:false`; the dashboard eye button uses this to view/edit an existing secret. |
 | PUT | `/api/apps/{id}/env` | `{ items: [{key,value,is_secret}] }` | `EnvVar[]` (replaces dashboard set; mask value keeps old secret; restarts app if running) |
 | POST | `/api/apps/{id}/env/import` | `{ content: string, replace?: boolean, secrets?: boolean }` | `EnvVar[]` (parses .env text; replace=true replaces dashboard set, else merges; restarts app if running) |
 | GET | `/api/apps/{id}/env/export` | – | `text/plain` `.env` with real values (`Content-Disposition: attachment; filename="<name>.env"`) |

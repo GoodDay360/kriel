@@ -51,7 +51,8 @@ export const getEvents = (id: string, limit = 100) =>
   api.get<StateEvent[]>(`/api/apps/${encodeURIComponent(id)}/events?limit=${limit}`);
 
 // ---- Env vars ----
-export const getEnv = (id: string) => api.get<EnvVar[]>(`/api/apps/${encodeURIComponent(id)}/env`);
+export const getEnv = (id: string, reveal = false) =>
+  api.get<EnvVar[]>(`/api/apps/${encodeURIComponent(id)}/env${reveal ? "?reveal=true" : ""}`);
 export const putEnv = (id: string, items: EnvItemInput[]) =>
   api.put<EnvVar[]>(`/api/apps/${encodeURIComponent(id)}/env`, { items });
 export const importEnv = (id: string, content: string, replace: boolean) =>
