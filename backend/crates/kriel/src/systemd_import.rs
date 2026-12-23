@@ -228,6 +228,7 @@ pub fn base_app_record(proposed: &SystemdProposed) -> crate::models::AppCreate {
         data_dir: None,
         run_as_user: proposed.run_as_user.clone(),
         limits: None,
+        website: None,
         env: proposed.env.clone(),
     }
 }

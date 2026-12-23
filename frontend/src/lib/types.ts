@@ -128,6 +128,7 @@ export interface AppDetail extends AppSummary {
   working_dir: string | null;
   data_dir: string;
   data_dir_env: string;
+  website: string | null;
   health_path: string | null;
   health_interval_secs: number;
   health_timeout_secs: number;
@@ -165,6 +166,7 @@ export interface AppCreate {
   data_dir?: string | null;
   run_as_user?: string | null;
   limits?: Limits;
+  website?: string | null;
   env?: { key: string; value: string; is_secret?: boolean }[];
 }
 

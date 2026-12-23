@@ -572,6 +572,19 @@ async fn health_crash_restart_env_logs_and_state_events() {
         json!(["--port", int_port.to_string(), "--data-dir", data_dir.display().to_string(), "--label", "hello world"]),
         "custom executable arguments mismatch"
     );
+    // Optional website note: bare host gets https://, persists on the detail, can be cleared/rejected.
+    assert_eq!(detail["website"], Value::Null);
+    let (st, with_site) = s.patch(&format!("/api/apps/{id}"), json!({"website": "example.com"})).await;
+    assert!(st.is_success(), "patch website failed: {st} {with_site}");
+    assert_eq!(with_site["website"], "https://example.com");
+    let (_, got_site) = s.get(&format!("/api/apps/{id}")).await;
+    assert_eq!(got_site["website"], "https://example.com");
+    let (st, bad_site) = s.patch(&format!("/api/apps/{id}"), json!({"website": "ftp://example.com"})).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "non-http website should be rejected: {bad_site}");
+    assert_eq!(bad_site["error"]["code"], "validation_error");
+    let (st, cleared_site) = s.patch(&format!("/api/apps/{id}"), json!({"website": ""})).await;
+    assert!(st.is_success(), "clearing website failed: {st} {cleared_site}");
+    assert_eq!(cleared_site["website"], Value::Null);
     // Settings update can change the arguments (and clearing them is allowed).
     let (st, patched) = s.patch(&format!("/api/apps/{id}"), json!({"args_template": "--label \"changed args\""})).await;
     assert!(st.is_success(), "patch args_template failed: {st} {patched}");

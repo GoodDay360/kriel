@@ -205,6 +205,28 @@ fn normalized_opt(s: &Option<String>) -> Option<String> {
     s.as_ref().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
+/// Optional app website. Empty clears it; bare hosts get `https://`; only http(s) URLs are accepted.
+fn normalize_website(input: Option<&str>) -> Result<Option<String>, ApiError> {
+    let Some(raw) = input else { return Ok(None) };
+    let s = raw.trim();
+    if s.is_empty() {
+        return Ok(None);
+    }
+    if s.len() > 2048 || s.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(ApiError::validation("website must be at most 2048 characters without whitespace"));
+    }
+    let candidate = if s.contains("://") { s.to_string() } else { format!("https://{s}") };
+    let lower = candidate.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return Err(ApiError::validation("website must be an http:// or https:// URL (for example https://example.com)"));
+    }
+    let rest = candidate.split_once("://").map(|(_, r)| r).unwrap_or("");
+    if rest.is_empty() || rest.starts_with('/') || rest.starts_with(':') {
+        return Err(ApiError::validation("website must include a host, for example https://example.com"));
+    }
+    Ok(Some(candidate))
+}
+
 pub fn build_create_record(state: &ServerState, input: AppCreate) -> Result<BuiltApp, ApiError> {
     let name = validate_name(&input.name)?;
     let apps = state.db.list_apps()?;
@@ -236,6 +258,7 @@ pub fn build_create_record(state: &ServerState, input: AppCreate) -> Result<Buil
     let working_dir = normalized_opt(&input.working_dir);
     let run_as_user = normalized_opt(&input.run_as_user);
     let limits = input.limits.unwrap_or_default();
+    let website = normalize_website(input.website.as_deref())?;
     validate_common_fields(
         state,
         &name,
@@ -294,6 +317,7 @@ pub fn build_create_record(state: &ServerState, input: AppCreate) -> Result<Buil
         limits,
         desired_state: DesiredState::Running,
         current_release_id: None,
+        website,
         created_at: now,
         updated_at: now,
     };
@@ -461,6 +485,9 @@ fn validate_update(state: &ServerState, old: &AppRecord, upd: &AppUpdate) -> Res
     }
     if let Some(l) = &upd.limits {
         new.limits = l.clone();
+    }
+    if let Some(v) = &upd.website {
+        new.website = normalize_website(Some(v.as_str()))?;
     }
     validate_common_fields(
         state,

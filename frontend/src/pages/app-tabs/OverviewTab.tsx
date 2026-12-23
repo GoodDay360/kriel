@@ -122,6 +122,21 @@ export function OverviewTab(props: { app: AppDetail; onGoTab: (tab: AppTab) => v
                   </span>
                 </Show>
               </Row>
+              <Show when={props.app.website}>
+                {(site) => (
+                  <Row label="Website">
+                    <a
+                      class="inline-flex items-center gap-1 mono text-[12px] break-all"
+                      href={site()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {site()}
+                      <Icon name="external" size={11} />
+                    </a>
+                  </Row>
+                )}
+              </Show>
               <Row label="Cold start">
                 <span class="mono">{rt().cold_start_ms != null ? formatMs(rt().cold_start_ms) : "—"}</span>
               </Row>

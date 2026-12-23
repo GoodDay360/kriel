@@ -151,6 +151,10 @@ components:
           type:
           - integer
           - 'null'
+        website:
+          type:
+          - string
+          - 'null'
         working_dir:
           type:
           - string
@@ -218,6 +222,10 @@ components:
           updated_at:
             format: int64
             type: integer
+          website:
+            type:
+            - string
+            - 'null'
           working_dir:
             type:
             - string
@@ -449,6 +457,10 @@ components:
           minimum: 0
           type:
           - integer
+          - 'null'
+        website:
+          type:
+          - string
           - 'null'
         working_dir:
           type:
@@ -1552,7 +1564,7 @@ info:
     identifier: MIT
     name: MIT
   title: Kriel API
-  version: 0.2.7
+  version: 0.2.8
 openapi: 3.1.0
 paths:
   /api/apps:

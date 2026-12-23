@@ -6,7 +6,10 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::models::*;
 
-const MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../migrations/0001_init.sql"))];
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, include_str!("../migrations/0001_init.sql")),
+    (2, include_str!("../migrations/0002_app_website.sql")),
+];
 
 pub struct Db {
     conn: Mutex<Connection>,
@@ -211,15 +214,15 @@ impl Db {
     // ---------- apps ----------
     pub fn insert_app(&self, a: &AppRecord) -> rusqlite::Result<()> {
         self.lock()?.execute(
-            "INSERT INTO apps(id,name,public_port,internal_port,host_bind,proxy_mode,idle_sleep,idle_timeout_secs,health_type,health_path,health_interval_secs,health_timeout_secs,health_failure_threshold,restart_policy,start_timeout_secs,grace_secs,env_port_var,args_template,command,working_dir,data_dir,run_as_user,limits_json,desired_state,current_release_id,created_at,updated_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27)",
+            "INSERT INTO apps(id,name,public_port,internal_port,host_bind,proxy_mode,idle_sleep,idle_timeout_secs,health_type,health_path,health_interval_secs,health_timeout_secs,health_failure_threshold,restart_policy,start_timeout_secs,grace_secs,env_port_var,args_template,command,working_dir,data_dir,run_as_user,limits_json,desired_state,current_release_id,created_at,updated_at,website)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)",
             params![
                 a.id, a.name, a.public_port, a.internal_port, a.host_bind, a.proxy_mode.as_str(), a.idle_sleep as i64,
                 a.idle_timeout_secs, a.health_type.as_str(), a.health_path, a.health_interval_secs, a.health_timeout_secs,
                 a.health_failure_threshold, a.restart_policy.as_str(), a.start_timeout_secs, a.grace_secs, a.env_port_var,
                 a.args_template, a.command, a.working_dir, a.data_dir, a.run_as_user,
                 serde_json::to_string(&a.limits).unwrap_or_else(|_| "{}".into()),
-                a.desired_state.as_str(), a.current_release_id, a.created_at, a.updated_at
+                a.desired_state.as_str(), a.current_release_id, a.created_at, a.updated_at, a.website
             ],
         )?;
         Ok(())
@@ -231,14 +234,14 @@ impl Db {
              idle_timeout_secs=?7, health_type=?8, health_path=?9, health_interval_secs=?10, health_timeout_secs=?11,
              health_failure_threshold=?12, restart_policy=?13, start_timeout_secs=?14, grace_secs=?15, env_port_var=?16,
              args_template=?17, command=?18, working_dir=?19, data_dir=?20, run_as_user=?21, limits_json=?22,
-             desired_state=?23, current_release_id=?24, updated_at=?25 WHERE id=?26",
+             desired_state=?23, current_release_id=?24, updated_at=?25, website=?26 WHERE id=?27",
             params![
                 a.name, a.public_port, a.internal_port, a.host_bind, a.proxy_mode.as_str(), a.idle_sleep as i64,
                 a.idle_timeout_secs, a.health_type.as_str(), a.health_path, a.health_interval_secs, a.health_timeout_secs,
                 a.health_failure_threshold, a.restart_policy.as_str(), a.start_timeout_secs, a.grace_secs, a.env_port_var,
                 a.args_template, a.command, a.working_dir, a.data_dir, a.run_as_user,
                 serde_json::to_string(&a.limits).unwrap_or_else(|_| "{}".into()),
-                a.desired_state.as_str(), a.current_release_id, a.updated_at, a.id
+                a.desired_state.as_str(), a.current_release_id, a.updated_at, a.website, a.id
             ],
         )?;
         Ok(())
@@ -279,10 +282,11 @@ impl Db {
             current_release_id: r.get(24)?,
             created_at: r.get(25)?,
             updated_at: r.get(26)?,
+            website: r.get(27)?,
         })
     }
 
-    const APP_COLS: &'static str = "id,name,public_port,internal_port,host_bind,proxy_mode,idle_sleep,idle_timeout_secs,health_type,health_path,health_interval_secs,health_timeout_secs,health_failure_threshold,restart_policy,start_timeout_secs,grace_secs,env_port_var,args_template,command,working_dir,data_dir,run_as_user,limits_json,desired_state,current_release_id,created_at,updated_at";
+    const APP_COLS: &'static str = "id,name,public_port,internal_port,host_bind,proxy_mode,idle_sleep,idle_timeout_secs,health_type,health_path,health_interval_secs,health_timeout_secs,health_failure_threshold,restart_policy,start_timeout_secs,grace_secs,env_port_var,args_template,command,working_dir,data_dir,run_as_user,limits_json,desired_state,current_release_id,created_at,updated_at,website";
 
     pub fn get_app(&self, id: &str) -> rusqlite::Result<Option<AppRecord>> {
         let sql = format!("SELECT {} FROM apps WHERE id = ?1", Self::APP_COLS);

@@ -32,6 +32,7 @@ interface FormState {
   command: string;
   working_dir: string;
   data_dir: string;
+  website: string;
   run_as_user: string;
   memory_mb: string;
   cpu_quota_pct: string;
@@ -58,6 +59,7 @@ function fromApp(app: AppDetail): FormState {
     command: app.command ?? "",
     working_dir: app.working_dir ?? "",
     data_dir: app.data_dir,
+    website: app.website ?? "",
     run_as_user: app.run_as_user ?? "",
     memory_mb: app.limits.memory_mb != null ? String(app.limits.memory_mb) : "",
     cpu_quota_pct: app.limits.cpu_quota_pct != null ? String(app.limits.cpu_quota_pct) : "",
@@ -85,6 +87,9 @@ function validate(f: FormState): Partial<Record<keyof FormState, string>> {
   if (!f.grace_secs.trim() || Number(f.grace_secs) < 0 || !Number.isInteger(Number(f.grace_secs))) errs.grace_secs = "Grace period must be 0 or more seconds.";
   if (f.env_port_var.trim() && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(f.env_port_var.trim())) errs.env_port_var = "Env var name can only contain letters, digits and underscores.";
   if (!f.data_dir.trim()) errs.data_dir = "Data directory is required.";
+  const site = f.website.trim();
+  if (site && (/\s/.test(site) || site.length > 2048)) errs.website = "Website must be a URL without spaces (max 2048 characters).";
+  else if (site && site.includes("://") && !/^https?:\/\//i.test(site)) errs.website = "Website must start with http:// or https:// (or leave it off and just enter example.com).";
   if (f.memory_mb.trim() && !positiveInt(f.memory_mb)) errs.memory_mb = "Memory limit must be a positive integer (MiB).";
   if (f.cpu_quota_pct.trim()) {
     const n = Number(f.cpu_quota_pct);
@@ -136,6 +141,7 @@ export function SettingsTab(props: { app: AppDetail; qc: QueryClient }): any {
       command: f.command.trim() || null,
       working_dir: f.working_dir.trim() || null,
       data_dir: f.data_dir.trim(),
+      website: f.website.trim(),
     };
     if (f.internal_port.trim()) body.internal_port = Number(f.internal_port);
     if (runAsSupported()) body.run_as_user = f.run_as_user.trim() || null;
@@ -239,6 +245,24 @@ export function SettingsTab(props: { app: AppDetail; qc: QueryClient }): any {
             <section class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               <Field label="Name" for="s-name" required error={err("name")}>
                 <input id="s-name" class="input" value={form().name} onInput={(e) => set("name", e.currentTarget.value)} />
+              </Field>
+              <Field
+                label="Website (optional)"
+                for="s-website"
+                error={err("website")}
+                hint="Optional. Public site for this app, shown as a clickable link on the Overview (for example example.com or https://example.com)."
+              >
+                <input
+                  id="s-website"
+                  class="input"
+                  type="text"
+                  inputmode="url"
+                  autocomplete="off"
+                  spellcheck={false}
+                  placeholder="https://example.com"
+                  value={form().website}
+                  onInput={(e) => set("website", e.currentTarget.value)}
+                />
               </Field>
               <Field label="Proxy mode" for="s-proxy" hint="HTTP adds routing, headers and HTTP health checks. TCP forwards raw streams.">
                 <select id="s-proxy" class="select" value={form().proxy_mode} onChange={(e) => set("proxy_mode", e.currentTarget.value as ProxyMode)}>

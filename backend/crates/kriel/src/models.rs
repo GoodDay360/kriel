@@ -243,6 +243,7 @@ pub struct AppDetail {
     pub working_dir: Option<String>,
     pub data_dir: String,
     pub data_dir_env: String,
+    pub website: Option<String>,
     pub health_path: Option<String>,
     pub health_interval_secs: u32,
     pub health_timeout_secs: u32,
@@ -290,6 +291,8 @@ pub struct AppCreate {
     pub run_as_user: Option<String>,
     pub limits: Option<Limits>,
     #[serde(default)]
+    pub website: Option<String>,
+    #[serde(default)]
     pub env: Vec<EnvItem>,
 }
 
@@ -316,6 +319,7 @@ pub struct AppUpdate {
     pub data_dir: Option<String>,
     pub run_as_user: Option<String>,
     pub limits: Option<Limits>,
+    pub website: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -738,6 +742,7 @@ pub struct AppRecord {
     pub limits: Limits,
     pub desired_state: DesiredState,
     pub current_release_id: Option<String>,
+    pub website: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }

@@ -404,6 +404,7 @@ impl AppManager {
             working_dir: app.working_dir.clone(),
             data_dir: app.data_dir.clone(),
             data_dir_env: "KRIEL_APP_DATA_DIR".into(),
+            website: app.website.clone(),
             health_path: app.health_path.clone(),
             health_interval_secs: app.health_interval_secs,
             health_timeout_secs: app.health_timeout_secs,

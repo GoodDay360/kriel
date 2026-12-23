@@ -113,6 +113,7 @@ AppSummary {
 AppDetail extends AppSummary {
   args_template: string, env_port_var: string, command: string|null, working_dir: string|null,
   data_dir: string, data_dir_env: string,          // e.g. "KRIEL_APP_DATA_DIR"
+  website: string|null,                            // optional public site URL, e.g. "https://example.com"
   health_path: string|null, health_interval_secs: number, health_timeout_secs: number,
   health_failure_threshold: number, restart_policy, start_timeout_secs: number, grace_secs: number,
   run_as_user: string|null, limits: Limits,
@@ -129,10 +130,11 @@ AppCreate {
   restart_policy?: "never"|"on-failure"|"always", start_timeout_secs?: number, grace_secs?: number,
   env_port_var?: string, args_template?: string, command?: string|null, working_dir?: string|null,
   data_dir?: string|null, run_as_user?: string|null, limits?: Limits,
+  website?: string|null,                           // bare host gets https://; http(s) only
   env?: [{ key: string, value: string, is_secret?: boolean }]
 }
 AppUpdate = all AppCreate fields except `env`, all optional. Empty string clears nullable string fields
-(command, working_dir, run_as_user, health_path). `limits` replaces the whole object. `data_dir` change
+(command, working_dir, run_as_user, health_path, website). `limits` replaces the whole object. `data_dir` change
 moves nothing; it just changes the folder used from then on.
 ```
 

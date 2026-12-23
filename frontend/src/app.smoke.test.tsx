@@ -75,6 +75,7 @@ const detail = {
   working_dir: null,
   data_dir: "/var/lib/kriel/apps/app1",
   data_dir_env: "KRIEL_APP_DATA_DIR",
+  website: "https://example.com",
   health_path: null,
   health_interval_secs: 5,
   health_timeout_secs: 2,
@@ -261,6 +262,10 @@ describe("app smoke", () => {
   it("renders app detail tabs", async () => {
     await go("/apps/app1");
     expect(root.textContent).toContain("Runtime");
+    const site = root.querySelector('a[href="https://example.com"]') as HTMLAnchorElement | null;
+    expect(site).not.toBeNull();
+    expect(site!.textContent).toContain("https://example.com");
+    expect(site!.getAttribute("target")).toBe("_blank");
     await go("/apps/app1?tab=metrics");
     expect(root.textContent).toContain("Requests");
     expect(root.textContent).toContain("Status codes");
@@ -273,6 +278,10 @@ describe("app smoke", () => {
     await go("/apps/app1?tab=settings");
     expect(root.textContent).toContain("Configuration");
     expect(root.textContent).toContain("Environment variables");
+    expect(root.textContent).toContain("Website");
+    const siteInput = root.querySelector('input#s-website') as HTMLInputElement | null;
+    expect(siteInput).not.toBeNull();
+    expect(siteInput!.value).toBe("https://example.com");
     await go("/apps/app1?tab=events");
     expect(root.textContent).toContain("State history");
     expect(root.textContent).toContain("Audit entries for this app");
