@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { connectSse } from "../../lib/sse";
 import { getLogs, logsDownloadPath, logsStreamUrl } from "../../lib/endpoints";
 import { downloadFile } from "../../lib/api";
@@ -23,6 +23,11 @@ export function LogsTab(props: { app: AppDetail }): any {
   const [historyError, setHistoryError] = createSignal<string | null>(null);
   const [reloadTick, setReloadTick] = createSignal(0);
   const [downloading, setDownloading] = createSignal(false);
+  // The live /api/stream snapshot refreshes the app object every 2s. Reading props.app.id
+  // directly inside the effect below would re-run it on every snapshot (clearing the view and
+  // reconnecting the log SSE -> visible flicker). A memo keeps the id stable so the effect
+  // only reruns when the tab/filter/search/reload actually changes.
+  const appId = createMemo(() => props.app.id);
 
   let logEl!: HTMLDivElement;
   let pending: LogLine[] = [];
@@ -59,7 +64,8 @@ export function LogsTab(props: { app: AppDetail }): any {
     lastSeq = 0;
 
     const abort = new AbortController();
-    getLogs(props.app.id, { stream, search, limit: 500 })
+    const id = appId();
+    getLogs(id, { stream, search, limit: 500 })
       .then((hist) => {
         if (gen !== generation) return;
         const sorted = [...hist].sort((a, b) => a.seq - b.seq);
@@ -80,7 +86,7 @@ export function LogsTab(props: { app: AppDetail }): any {
         setHistoryError(errorMessage(err));
       });
 
-    const close = connectSse(logsStreamUrl(props.app.id, { stream, search }), {
+    const close = connectSse(logsStreamUrl(id, { stream, search }), {
       signal: abort.signal,
       onOpen: () => {
         if (gen === generation) setConnected(true);
@@ -161,7 +167,7 @@ export function LogsTab(props: { app: AppDetail }): any {
     try {
       const stream = streamFilter() === "all" ? undefined : streamFilter();
       const search = appliedSearch().trim() || undefined;
-      await downloadFile(logsDownloadPath(props.app.id, { stream, search }), `${props.app.name}.log`);
+      await downloadFile(logsDownloadPath(appId(), { stream, search }), `${props.app.name}.log`);
       toast.success("Log download started");
     } catch (err) {
       toastError(err, "Could not download logs");
