@@ -77,7 +77,7 @@ impl AppState {
 
         let (events_tx, _) = broadcast::channel(1024);
         let (shutdown_tx, _) = tokio::sync::watch::channel(false);
-        let host_metrics = Arc::new(platform::HostMetricsSource::new());
+        let host_metrics = Arc::new(platform::HostMetricsSource::new(&config.data_dir));
         let state = Arc::new_cyclic(|weak: &Weak<AppState>| {
             let manager = Arc::new(AppManager::new(weak.clone()));
             AppState {

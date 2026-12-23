@@ -66,6 +66,16 @@ impl IntoResponse for ApiError {
 
 impl From<rusqlite::Error> for ApiError {
     fn from(e: rusqlite::Error) -> Self {
+        if let rusqlite::Error::SqliteFailure(err, _) = &e {
+            if err.code == rusqlite::ErrorCode::DatabaseBusy || err.code == rusqlite::ErrorCode::DatabaseLocked {
+                tracing::warn!("storage unavailable/busy: {e}");
+                return ApiError::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "storage_unavailable",
+                    "Storage is busy or unavailable (check that KRIEL_DATA_DIR is still mounted and writable)",
+                );
+            }
+        }
         tracing::error!("database error: {e}");
         ApiError::internal(format!("database error: {e}"))
     }

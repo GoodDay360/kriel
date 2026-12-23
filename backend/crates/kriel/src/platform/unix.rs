@@ -145,10 +145,32 @@ pub fn set_mode(path: &std::path::Path, mode: u32) -> std::io::Result<()> {
 pub fn make_executable(path: &std::path::Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let meta = std::fs::metadata(path)?;
+    let mode = meta.permissions().mode();
+    if mode & 0o111 != 0 {
+        // Already executable (common on NTFS/FAT mounts that expose fixed permission bits and
+        // ignore chmod). Executing still requires the mount itself not to be `noexec`.
+        return Ok(());
+    }
     let mut perm = meta.permissions();
-    let mode = perm.mode();
     perm.set_mode(mode | 0o111);
-    std::fs::set_permissions(path, perm)
+    match std::fs::set_permissions(path, perm) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            // Some FUSE/NTFS drivers reject chmod but report executable bits after the attempt;
+            // accept that instead of failing the deploy.
+            if std::fs::metadata(path).map(|m| m.permissions().mode() & 0o111 != 0).unwrap_or(false) {
+                Ok(())
+            } else {
+                Err(std::io::Error::new(
+                    e.kind(),
+                    format!(
+                        "cannot set executable bit on {}: {e}; if KRIEL_DATA_DIR is on an NTFS/FAT/external mount, mount it with executable permissions (not noexec, and with chmod/fmask allowing +x)",
+                        path.display()
+                    ),
+                ))
+            }
+        }
+    }
 }
 
 pub fn is_executable(path: &std::path::Path) -> bool {

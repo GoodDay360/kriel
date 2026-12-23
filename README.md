@@ -339,6 +339,28 @@ If you need remote dashboard access, put a TLS reverse proxy in front of `127.0.
 
 **Always-on vs idle sleep.** New apps default to `idle_sleep=true` with `idle_timeout_secs=600` (scale to zero after 10 quiet minutes; set `idle_sleep=false` for always-on services). An always-on running app stays up until stopped or crashed; an idle-sleep app stops its process after the timeout with no active traffic and wakes on the next request, trading cold-start latency for zero idle resource use. Internal app ports stay on `127.0.0.1` in both cases; only Kriel's proxy is reachable publicly.
 
+## External, removable and NTFS data folders
+
+`KRIEL_DATA_DIR` may point at an external/removable mount, including an NTFS volume mounted with `ntfs-3g` or the kernel `ntfs3` driver (for example `KRIEL_DATA_DIR=/mnt/external/data/kriel`).
+
+**Mount requirements for NTFS/FAT/external disks:**
+
+- Mount with executable permission (no `noexec`). Kriel stores uploaded executables and extracted release folders under `KRIEL_DATA_DIR/releases/...` and starts them directly. On a `noexec` mount every deploy fails at spawn with a clear "check ... noexec" error.
+- Use permissions that let the Kriel user read/write the whole folder (and create/execute files). NTFS does not store Unix permission bits; Kriel treats files that already report `+x` as executable and makes best-effort `chmod +x` attempts (non-fatal if the driver ignores them).
+- SQLite (WAL mode) lives in `KRIEL_DATA_DIR/kriel.db` and needs working file locking and `fsync`/mmap. Most `ntfs-3g`/`ntfs3` mounts work, but SQLite on removable media is riskier than on an internal disk: never yank the disk while Kriel is writing, unmount cleanly, and back up `kriel.db` plus `KRIEL_SECRET_KEY`.
+- Make sure the mount is active **before** Kriel starts (e.g. systemd `RequiresMountsFor=/mnt/external`). Otherwise Kriel creates an empty `KRIEL_DATA_DIR` on the root filesystem and starts with a fresh database; when the disk is mounted later the two directories shadow each other.
+
+**If the external disk is unplugged or stops responding:**
+
+- Kriel keeps its own runtime responsive:
+  - Database lock waits are bounded (about 0.8 s) and storage errors return `503 storage_unavailable` instead of hanging requests.
+  - Per-app log files are written by dedicated background writer threads with a bounded queue; the in-memory log ring and log SSE keep working even if disk writes stall.
+  - Host disk usage for the data filesystem is sampled on a dedicated thread and cached, so the dashboard and SSE snapshots never call `statvfs` on a dead mount from a request path.
+  - Shutdown (Ctrl+C/SIGTERM) is bounded and closes SSE connections instead of waiting for open browser tabs.
+- HTTP handlers that intentionally touch a dead/removable mount (deploy extraction, release listing, file browser) can still return errors or time out; if the kernel blocks a syscall in uninterruptible (`D`) state, that individual worker/thread waits until the kernel gives up, but the remaining server stays responsive and recovers when the filesystem responds again.
+- Running apps whose executable, release files or data folder are on the unplugged disk **cannot be protected by Kriel**: they may crash (e.g. `SIGBUS` when paging code from a vanished file), fail health checks, or exit. Kriel marks them crashed/unhealthy and retries according to the restart policy; once the mount is back, start them again (or let `always`/`on-failure` retries succeed before the crash-loop threshold). Apps whose files are entirely on the internal disk are unaffected.
+- For production, the safest setup is an internal `KRIEL_DATA_DIR`; use an external NTFS mount only if you accept the removable-media and SQLite risks above.
+
 ## Deployment modes
 
 ### Mode 1: single binary (default)
@@ -434,14 +456,7 @@ Container caveats:
 
 **Optional separate-services Compose variant (mode 2 in Compose).** At the bottom of `docker-compose.yml` there is a commented-out `kriel-backend` + `kriel-frontend` pair. Comment out/remove the default `kriel` service first (both stacks publish host ports 8080 and 4000-4099), then uncomment the block. `kriel-backend` runs the final image with `KRIEL_SERVE_FRONTEND=false`, `KRIEL_CORS_ORIGINS=http://localhost:3000`, `KRIEL_DATA_DIR=/data`; `kriel-frontend` builds the `frontend` stage with `VITE_API_BASE_URL=http://localhost:8080` and publishes `3000:80`. Cross-origin cookies need HTTPS in production; local `http://localhost` works only in browsers that accept Secure cookies on localhost (see [mode 2](#mode-2-separate-frontend-and-backend)).
 
-**Images from CI.** On every push to the `build` branch that passes the jobs, the workflow pushes a multi-arch image to GitHub Container Registry:
-
-```
-ghcr.io/<repository-owner-lowercase>/kriel:<version>    # from backend/Cargo.toml [workspace.package].version
-ghcr.io/<repository-owner-lowercase>/kriel:latest
-```
-
-Published platforms are `linux/amd64` and `linux/arm/v7` (32-bit ARM hard-float), built with Buildx. The backend cross-compiles on the build platform via `tonistiigi/xx`; the workflow still installs QEMU for compatibility. New GHCR packages are private by default; change the package visibility in GitHub settings if you want anonymous pulls. Building multi-platform images locally needs Buildx:
+**Docker images are not built by CI.** The `Dockerfile` and `docker-compose.yml` remain supported for running Kriel in a container, but the build workflow no longer has a Docker/GHCR job. Build images yourself when needed (Buildx is required; the backend cross-compiles on the build platform via `tonistiigi/xx`):
 
 ```bash
 docker buildx build --platform linux/amd64,linux/arm/v7 -t kriel .
@@ -774,7 +789,7 @@ Template sync is enforced in both halves:
 - **`frontend`:** Node 24 with npm cache keyed by `frontend/package-lock.json`; copies `.env.template` to `.env`; `npm ci`; `npm run check:env`; `npm test`; `npm run build`; uploads the `frontend-dist` artifact.
 - **`backend` matrix** (after `frontend`, fail-fast false): builds **Linux amd64** (`kriel-server-linux-amd64`, `x86_64-unknown-linux-musl`, runs the full test suite natively with `musl-tools` installed) and **Linux armv7** (`kriel-server-linux-armv7`, `armv7-unknown-linux-musleabihf`, cross-built with `cross`). No other platforms are in the workflow matrix right now. Each job prepares env files from templates, downloads `frontend-dist` into `frontend/dist`, stages it into `backend/web-dist` (inside the workspace so `cross` mounts it), builds `--release --locked --workspace`, and stages the named artifact. The amd64 job builds workspace binaries first (`cargo build --workspace --locked`, so `kriel-testapp` exists) and then runs `cargo test --workspace --locked --target x86_64-unknown-linux-musl`. Link checks fail the job unless Linux binaries are statically linked with no `NEEDED` entries (`readelf -d` + `file`).
 - **`release`** (push to `build` only, after both jobs): downloads all `kriel-server-*` artifacts and `frontend-dist`, zips the frontend as `kriel-frontend-<version>.zip`, creates a **draft** GitHub release for `v<version>` if it does not already exist, and uploads/overwrites the two Linux binaries (`kriel-server-linux-amd64`, `kriel-server-linux-armv7`) plus the frontend zip (`gh release upload --clobber`). Review and publish the draft manually. Re-running with the same version updates that release's assets.
-- **`docker`** (push to `build` only, after tests pass): logs in to GHCR with `GITHUB_TOKEN`, sets up QEMU (`arm`) and Buildx, and builds/pushes `linux/amd64,linux/arm/v7` images tagged `ghcr.io/<owner-lowercase>/kriel:<version>` and `:latest`. No extra secrets are needed beyond the workflow's `GITHUB_TOKEN` (packages: write). Pull requests never publish releases or images. Pull-request runs are cancelled when superseded; pushes to `build` are not cancelled.
+- Pull requests never publish releases; pull-request runs are cancelled when superseded, while pushes to `build` are not cancelled. The workflow no longer builds or pushes Docker images (build the optional `Dockerfile` locally with `docker buildx build`).
 
 To build a release locally without CI, build the frontend, then run the same Cargo commands, for example:
 

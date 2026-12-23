@@ -46,12 +46,31 @@ impl Db {
         Ok(db)
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    /// Acquire the database connection with a short bounded wait. SQLite calls are fast in
+    /// normal operation; if the data filesystem hangs (e.g. an unplugged external/NTFS disk)
+    /// and another thread is stuck inside SQLite, callers fail with SQLITE_BUSY after 800 ms
+    /// instead of blocking a Tokio worker (and the dashboard) indefinitely.
+    fn lock(&self) -> rusqlite::Result<std::sync::MutexGuard<'_, Connection>> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(800);
+        loop {
+            match self.conn.try_lock() {
+                Ok(guard) => return Ok(guard),
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => return Ok(poisoned.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if std::time::Instant::now() >= deadline {
+                        return Err(rusqlite::Error::SqliteFailure(
+                            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                            Some("storage is busy or unavailable (database lock timed out)".to_string()),
+                        ));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+            }
+        }
     }
 
     fn migrate(&self) -> rusqlite::Result<()> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);",
         )?;
@@ -69,12 +88,12 @@ impl Db {
 
     // ---------- meta ----------
     pub fn meta_get(&self, key: &str) -> rusqlite::Result<Option<String>> {
-        self.lock()
+        self.lock()?
             .query_row("SELECT value FROM meta WHERE key = ?1", params![key], |r| r.get(0))
             .optional()
     }
     pub fn meta_set(&self, key: &str, value: &str) -> rusqlite::Result<()> {
-        self.lock().execute(
+        self.lock()?.execute(
             "INSERT INTO meta(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![key, value],
         )?;
@@ -83,36 +102,36 @@ impl Db {
 
     // ---------- users/sessions ----------
     pub fn user_count(&self) -> rusqlite::Result<i64> {
-        self.lock().query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
+        self.lock()?.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
     }
     pub fn get_user(&self, username: &str) -> rusqlite::Result<Option<(String, String)>> {
-        self.lock()
+        self.lock()?
             .query_row("SELECT username, password_hash FROM users WHERE username = ?1", params![username], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .optional()
     }
     pub fn create_user(&self, username: &str, password_hash: &str) -> rusqlite::Result<()> {
-        self.lock().execute(
+        self.lock()?.execute(
             "INSERT INTO users(username, password_hash, created_at) VALUES (?1, ?2, ?3)",
             params![username, password_hash, now_ms()],
         )?;
         Ok(())
     }
     pub fn update_password(&self, username: &str, password_hash: &str) -> rusqlite::Result<()> {
-        self.lock().execute("UPDATE users SET password_hash = ?2 WHERE username = ?1", params![username, password_hash])?;
+        self.lock()?.execute("UPDATE users SET password_hash = ?2 WHERE username = ?1", params![username, password_hash])?;
         Ok(())
     }
 
     pub fn create_session(&self, s: &SessionRecord) -> rusqlite::Result<()> {
-        self.lock().execute(
+        self.lock()?.execute(
             "INSERT INTO sessions(token_hash, csrf_token, username, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![s.token_hash, s.csrf_token, s.username, now_ms(), s.expires_at],
         )?;
         Ok(())
     }
     pub fn get_session(&self, token_hash: &str) -> rusqlite::Result<Option<SessionRecord>> {
-        self.lock()
+        self.lock()?
             .query_row(
                 "SELECT token_hash, csrf_token, username, expires_at FROM sessions WHERE token_hash = ?1",
                 params![token_hash],
@@ -121,11 +140,11 @@ impl Db {
             .optional()
     }
     pub fn delete_session(&self, token_hash: &str) -> rusqlite::Result<()> {
-        self.lock().execute("DELETE FROM sessions WHERE token_hash = ?1", params![token_hash])?;
+        self.lock()?.execute("DELETE FROM sessions WHERE token_hash = ?1", params![token_hash])?;
         Ok(())
     }
     pub fn delete_sessions_for_user(&self, username: &str, keep_token_hash: Option<&str>) -> rusqlite::Result<()> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         match keep_token_hash {
             Some(k) => conn.execute("DELETE FROM sessions WHERE username = ?1 AND token_hash <> ?2", params![username, k])?,
             None => conn.execute("DELETE FROM sessions WHERE username = ?1", params![username])?,
@@ -137,14 +156,14 @@ impl Db {
     pub fn create_api_token(&self, id: &str, name: &str, token_hash: &str, prefix: &str, scopes: &[String]) -> rusqlite::Result<ApiToken> {
         let created_at = now_ms();
         let scopes_json = serde_json::to_string(scopes).unwrap_or_else(|_| "[]".into());
-        self.lock().execute(
+        self.lock()?.execute(
             "INSERT INTO api_tokens(id, name, token_hash, token_prefix, scopes_json, created_at) VALUES (?1,?2,?3,?4,?5,?6)",
             params![id, name, token_hash, prefix, scopes_json, created_at],
         )?;
         Ok(ApiToken { id: id.into(), name: name.into(), token_prefix: prefix.into(), scopes: scopes.to_vec(), created_at, last_used_at: None })
     }
     pub fn list_api_tokens(&self) -> rusqlite::Result<Vec<ApiToken>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         let mut stmt = conn.prepare("SELECT id, name, token_prefix, scopes_json, created_at, last_used_at FROM api_tokens ORDER BY created_at DESC")?;
         let rows = stmt.query_map([], |r| {
             let scopes: String = r.get(3)?;
@@ -160,7 +179,7 @@ impl Db {
         rows.collect()
     }
     pub fn find_api_token_by_hash(&self, token_hash: &str) -> rusqlite::Result<Option<ApiToken>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         let scopes: Option<String> = conn
             .query_row("SELECT scopes_json FROM api_tokens WHERE token_hash = ?1", params![token_hash], |r| r.get(0))
             .optional()?;
@@ -182,16 +201,16 @@ impl Db {
         .optional()
     }
     pub fn touch_api_token(&self, id: &str) -> rusqlite::Result<()> {
-        self.lock().execute("UPDATE api_tokens SET last_used_at = ?2 WHERE id = ?1", params![id, now_ms()])?;
+        self.lock()?.execute("UPDATE api_tokens SET last_used_at = ?2 WHERE id = ?1", params![id, now_ms()])?;
         Ok(())
     }
     pub fn delete_api_token(&self, id: &str) -> rusqlite::Result<bool> {
-        Ok(self.lock().execute("DELETE FROM api_tokens WHERE id = ?1", params![id])? > 0)
+        Ok(self.lock()?.execute("DELETE FROM api_tokens WHERE id = ?1", params![id])? > 0)
     }
 
     // ---------- apps ----------
     pub fn insert_app(&self, a: &AppRecord) -> rusqlite::Result<()> {
-        self.lock().execute(
+        self.lock()?.execute(
             "INSERT INTO apps(id,name,public_port,internal_port,host_bind,proxy_mode,idle_sleep,idle_timeout_secs,health_type,health_path,health_interval_secs,health_timeout_secs,health_failure_threshold,restart_policy,start_timeout_secs,grace_secs,env_port_var,args_template,command,working_dir,data_dir,run_as_user,limits_json,desired_state,current_release_id,created_at,updated_at)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27)",
             params![
@@ -207,7 +226,7 @@ impl Db {
     }
 
     pub fn update_app(&self, a: &AppRecord) -> rusqlite::Result<()> {
-        self.lock().execute(
+        self.lock()?.execute(
             "UPDATE apps SET name=?1, public_port=?2, internal_port=?3, host_bind=?4, proxy_mode=?5, idle_sleep=?6,
              idle_timeout_secs=?7, health_type=?8, health_path=?9, health_interval_secs=?10, health_timeout_secs=?11,
              health_failure_threshold=?12, restart_policy=?13, start_timeout_secs=?14, grace_secs=?15, env_port_var=?16,
@@ -267,17 +286,17 @@ impl Db {
 
     pub fn get_app(&self, id: &str) -> rusqlite::Result<Option<AppRecord>> {
         let sql = format!("SELECT {} FROM apps WHERE id = ?1", Self::APP_COLS);
-        self.lock().query_row(&sql, params![id], Self::app_from_row).optional()
+        self.lock()?.query_row(&sql, params![id], Self::app_from_row).optional()
     }
     pub fn list_apps(&self) -> rusqlite::Result<Vec<AppRecord>> {
         let sql = format!("SELECT {} FROM apps ORDER BY name COLLATE NOCASE", Self::APP_COLS);
-        let conn = self.lock();
+        let conn = self.lock()?;
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map([], Self::app_from_row)?;
         rows.collect()
     }
     pub fn delete_app(&self, id: &str) -> rusqlite::Result<bool> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         conn.execute("DELETE FROM deploys WHERE app_id = ?1", params![id])?;
         conn.execute("DELETE FROM releases WHERE app_id = ?1", params![id])?;
         conn.execute("DELETE FROM state_history WHERE app_id = ?1", params![id])?;
@@ -285,14 +304,14 @@ impl Db {
         Ok(conn.execute("DELETE FROM apps WHERE id = ?1", params![id])? > 0)
     }
     pub fn set_current_release(&self, app_id: &str, release_id: Option<&str>) -> rusqlite::Result<()> {
-        self.lock().execute(
+        self.lock()?.execute(
             "UPDATE apps SET current_release_id = ?2, updated_at = ?3 WHERE id = ?1",
             params![app_id, release_id, now_ms()],
         )?;
         Ok(())
     }
     pub fn set_desired_state(&self, app_id: &str, desired: DesiredState) -> rusqlite::Result<()> {
-        self.lock().execute(
+        self.lock()?.execute(
             "UPDATE apps SET desired_state = ?2, updated_at = ?3 WHERE id = ?1",
             params![app_id, desired.as_str(), now_ms()],
         )?;
@@ -301,13 +320,13 @@ impl Db {
 
     // ---------- app env (values stored encrypted) ----------
     pub fn get_app_env(&self, app_id: &str) -> rusqlite::Result<Vec<(String, String, bool)>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         let mut stmt = conn.prepare("SELECT key, value_enc, is_secret FROM app_env WHERE app_id = ?1 ORDER BY key")?;
         let rows = stmt.query_map(params![app_id], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0)))?;
         rows.collect()
     }
     pub fn replace_app_env(&self, app_id: &str, items: &[(String, String, bool)]) -> rusqlite::Result<()> {
-        let mut conn = self.lock();
+        let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM app_env WHERE app_id = ?1", params![app_id])?;
         let now = now_ms();
@@ -323,7 +342,7 @@ impl Db {
 
     // ---------- releases ----------
     pub fn insert_release(&self, r: &ReleaseRecord) -> rusqlite::Result<()> {
-        self.lock().execute(
+        self.lock()?.execute(
             "INSERT INTO releases(id,app_id,version,source_type,executable_rel,executable_path,sha256,size,mtime,note,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
             params![r.id, r.app_id, r.version, r.source_type.as_str(), r.executable_rel, r.executable_path, r.sha256, r.size, r.mtime, r.note, r.created_at],
         )?;
@@ -346,7 +365,7 @@ impl Db {
         })
     }
     pub fn get_release(&self, id: &str) -> rusqlite::Result<Option<ReleaseRecord>> {
-        self.lock()
+        self.lock()?
             .query_row(
                 "SELECT id,app_id,version,source_type,executable_rel,executable_path,sha256,size,mtime,note,created_at FROM releases WHERE id = ?1",
                 params![id],
@@ -355,22 +374,22 @@ impl Db {
             .optional()
     }
     pub fn list_releases(&self, app_id: &str) -> rusqlite::Result<Vec<ReleaseRecord>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         let mut stmt = conn.prepare("SELECT id,app_id,version,source_type,executable_rel,executable_path,sha256,size,mtime,note,created_at FROM releases WHERE app_id = ?1 ORDER BY version DESC")?;
         let rows = stmt.query_map(params![app_id], Self::release_from_row)?;
         rows.collect()
     }
     pub fn next_release_version(&self, app_id: &str) -> rusqlite::Result<i64> {
-        self.lock().query_row("SELECT COALESCE(MAX(version), 0) + 1 FROM releases WHERE app_id = ?1", params![app_id], |r| r.get(0))
+        self.lock()?.query_row("SELECT COALESCE(MAX(version), 0) + 1 FROM releases WHERE app_id = ?1", params![app_id], |r| r.get(0))
     }
     pub fn delete_release(&self, id: &str) -> rusqlite::Result<()> {
-        self.lock().execute("DELETE FROM releases WHERE id = ?1", params![id])?;
+        self.lock()?.execute("DELETE FROM releases WHERE id = ?1", params![id])?;
         Ok(())
     }
 
     // ---------- deploys ----------
     pub fn insert_deploy(&self, d: &DeployRecord) -> rusqlite::Result<()> {
-        self.lock().execute(
+        self.lock()?.execute(
             "INSERT INTO deploys(id,app_id,release_id,action,status,note,error,created_at,finished_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
             params![d.id, d.app_id, d.release_id, d.action, d.status, d.note, d.error, d.created_at, d.finished_at],
         )?;
@@ -392,28 +411,28 @@ impl Db {
     const DEPLOY_COLS: &'static str = "id,app_id,release_id,action,status,note,error,created_at,finished_at";
     pub fn get_deploy(&self, id: &str) -> rusqlite::Result<Option<DeployRecord>> {
         let sql = format!("SELECT {} FROM deploys WHERE id = ?1", Self::DEPLOY_COLS);
-        self.lock().query_row(&sql, params![id], Self::deploy_from_row).optional()
+        self.lock()?.query_row(&sql, params![id], Self::deploy_from_row).optional()
     }
     pub fn list_deploys(&self, app_id: &str, limit: i64) -> rusqlite::Result<Vec<DeployRecord>> {
         let sql = format!("SELECT {} FROM deploys WHERE app_id = ?1 ORDER BY created_at DESC LIMIT ?2", Self::DEPLOY_COLS);
-        let conn = self.lock();
+        let conn = self.lock()?;
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params![app_id, limit], Self::deploy_from_row)?;
         rows.collect()
     }
     pub fn finish_deploy(&self, id: &str, status: &str, error: Option<&str>) -> rusqlite::Result<()> {
-        self.lock().execute(
+        self.lock()?.execute(
             "UPDATE deploys SET status = ?2, error = ?3, finished_at = ?4 WHERE id = ?1",
             params![id, status, error, now_ms()],
         )?;
         Ok(())
     }
     pub fn add_deploy_log(&self, deploy_id: &str, line: &str) -> rusqlite::Result<()> {
-        self.lock().execute("INSERT INTO deploy_logs(deploy_id, at, line) VALUES (?1, ?2, ?3)", params![deploy_id, now_ms(), line])?;
+        self.lock()?.execute("INSERT INTO deploy_logs(deploy_id, at, line) VALUES (?1, ?2, ?3)", params![deploy_id, now_ms(), line])?;
         Ok(())
     }
     pub fn get_deploy_logs(&self, deploy_id: &str) -> rusqlite::Result<Vec<DeployLogLine>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         let mut stmt = conn.prepare("SELECT at, line FROM deploy_logs WHERE deploy_id = ?1 ORDER BY id")?;
         let rows = stmt.query_map(params![deploy_id], |r| Ok(DeployLogLine { at: r.get(0)?, line: r.get(1)? }))?;
         rows.collect()
@@ -421,7 +440,7 @@ impl Db {
 
     // ---------- state history ----------
     pub fn add_state_event(&self, app_id: &str, state: AppState, previous: Option<AppState>, reason: Option<&str>, at: i64) -> rusqlite::Result<i64> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         conn.execute(
             "INSERT INTO state_history(app_id, state, previous, reason, at) VALUES (?1,?2,?3,?4,?5)",
             params![app_id, state.as_str(), previous.map(|p| p.as_str()), reason, at],
@@ -430,13 +449,13 @@ impl Db {
     }
     pub fn previous_state(&self, app_id: &str) -> rusqlite::Result<Option<AppState>> {
         let prev: Option<String> = self
-            .lock()
+            .lock()?
             .query_row("SELECT state FROM state_history WHERE app_id = ?1 ORDER BY id DESC LIMIT 1", params![app_id], |r| r.get(0))
             .optional()?;
         Ok(prev.map(|s| AppState::from_db(&s)))
     }
     pub fn list_state_events(&self, app_id: &str, limit: i64) -> rusqlite::Result<Vec<StateEvent>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         let mut stmt = conn.prepare("SELECT id, app_id, state, previous, reason, at FROM state_history WHERE app_id = ?1 ORDER BY id DESC LIMIT ?2")?;
         let rows = stmt.query_map(params![app_id, limit], |r| {
             let st: String = r.get(2)?;
@@ -455,14 +474,14 @@ impl Db {
 
     // ---------- audit ----------
     pub fn add_audit(&self, actor: &str, action: &str, target: &str, detail: &str) -> rusqlite::Result<()> {
-        self.lock().execute(
+        self.lock()?.execute(
             "INSERT INTO audit_log(at, actor, action, target, detail) VALUES (?1,?2,?3,?4,?5)",
             params![now_ms(), actor, action, target, detail],
         )?;
         Ok(())
     }
     pub fn list_audit(&self, limit: i64) -> rusqlite::Result<Vec<AuditEntry>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         let mut stmt = conn.prepare("SELECT id, at, actor, action, target, detail FROM audit_log ORDER BY id DESC LIMIT ?1")?;
         let rows = stmt.query_map(params![limit], |r| {
             Ok(AuditEntry { id: r.get(0)?, at: r.get(1)?, actor: r.get(2)?, action: r.get(3)?, target: r.get(4)?, detail: r.get(5)? })
@@ -472,7 +491,7 @@ impl Db {
 
     // ---------- metrics ----------
     pub fn upsert_metrics(&self, app_id: &str, p: &MetricPoint) -> rusqlite::Result<()> {
-        self.lock().execute(
+        self.lock()?.execute(
             "INSERT INTO metrics(app_id,ts,resolution,req_count,err_count,bytes_in,bytes_out,active_conns,status_json,lat_p50,lat_p95,lat_p99,cpu_pct,mem_bytes,open_fds,threads,uptime_secs,starts,cold_start_ms,sleep_events,wake_events)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)
              ON CONFLICT(app_id,ts,resolution) DO UPDATE SET req_count=excluded.req_count, err_count=excluded.err_count, bytes_in=excluded.bytes_in, bytes_out=excluded.bytes_out,
@@ -488,7 +507,7 @@ impl Db {
         Ok(())
     }
     pub fn upsert_host_metrics(&self, h: &HostPoint) -> rusqlite::Result<()> {
-        self.lock().execute(
+        self.lock()?.execute(
             "INSERT INTO host_metrics(ts,resolution,cpu_pct,mem_used,mem_total,disk_used,disk_total,load1,temp_c) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
              ON CONFLICT(ts,resolution) DO UPDATE SET cpu_pct=excluded.cpu_pct, mem_used=excluded.mem_used, mem_total=excluded.mem_total, disk_used=excluded.disk_used, disk_total=excluded.disk_total, load1=excluded.load1, temp_c=excluded.temp_c",
             params![h.ts, h.resolution, h.cpu_pct, h.mem_used_bytes as i64, h.mem_total_bytes as i64, h.disk_used_bytes as i64, h.disk_total_bytes as i64, h.load1, h.temp_c],
@@ -496,7 +515,7 @@ impl Db {
         Ok(())
     }
     pub fn query_metrics(&self, app_id: &str, resolution: i64, from: i64, to: i64) -> rusqlite::Result<Vec<MetricPoint>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         let mut stmt = conn.prepare(
             "SELECT ts,resolution,req_count,err_count,bytes_in,bytes_out,active_conns,status_json,lat_p50,lat_p95,lat_p99,cpu_pct,mem_bytes,open_fds,threads,uptime_secs,starts,cold_start_ms,sleep_events,wake_events
              FROM metrics WHERE app_id = ?1 AND resolution = ?2 AND ts >= ?3 AND ts <= ?4 ORDER BY ts",
@@ -529,7 +548,7 @@ impl Db {
         rows.collect()
     }
     pub fn query_host_metrics(&self, resolution: i64, from: i64, to: i64) -> rusqlite::Result<Vec<HostPoint>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         let mut stmt = conn.prepare(
             "SELECT ts,resolution,cpu_pct,mem_used,mem_total,disk_used,disk_total,load1,temp_c FROM host_metrics WHERE resolution = ?1 AND ts >= ?2 AND ts <= ?3 ORDER BY ts",
         )?;
@@ -551,7 +570,7 @@ impl Db {
 
     /// Downsample raw 10s app metrics into 60s buckets older than `raw_cutoff`, then delete raw older than it.
     pub fn rollup_app_metrics(&self, raw_cutoff: i64, min_cutoff: i64, hour_cutoff: i64, retention_cutoff: i64) -> rusqlite::Result<()> {
-        let mut conn = self.lock();
+        let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         // 10s -> 60s
         let buckets: Vec<(String, i64)> = {
@@ -659,7 +678,7 @@ impl Db {
     }
 
     pub fn rollup_host_metrics(&self, raw_cutoff: i64, min_cutoff: i64, retention_cutoff: i64) -> rusqlite::Result<()> {
-        let mut conn = self.lock();
+        let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         let buckets: Vec<i64> = {
             let mut stmt = tx.prepare("SELECT DISTINCT (ts/60000)*60000 FROM host_metrics WHERE resolution = 10 AND ts < ?1")?;
@@ -700,7 +719,7 @@ impl Db {
 
     // ---------- maintenance ----------
     pub fn cleanup(&self, now: i64, log_cutoff: i64) -> rusqlite::Result<()> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         conn.execute("DELETE FROM sessions WHERE expires_at < ?1", params![now])?;
         conn.execute("DELETE FROM state_history WHERE at < ?1", params![log_cutoff])?;
         conn.execute("DELETE FROM audit_log WHERE at < ?1", params![log_cutoff])?;
@@ -735,6 +754,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kriel-db-test-{}-{}", std::process::id(), crate::crypto::random_token(6)));
         std::fs::create_dir_all(&dir).unwrap();
         Db::open(&dir.join("test.db")).unwrap()
+    }
+
+    #[test]
+    fn lock_timeout_returns_busy_instead_of_blocking_forever() {
+        let db = std::sync::Arc::new(temp_db());
+        let held = db.conn.lock().unwrap();
+        let db2 = db.clone();
+        let started = std::time::Instant::now();
+        let handle = std::thread::spawn(move || db2.meta_get("some_key"));
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        drop(held);
+        let result = handle.join().unwrap();
+        let elapsed = started.elapsed();
+        assert!(result.is_err(), "caller must get SQLITE_BUSY while another thread holds the DB past the lock timeout");
+        assert!(elapsed < std::time::Duration::from_millis(1600), "lock wait should be bounded (~800ms), took {elapsed:?}");
     }
 
     #[test]

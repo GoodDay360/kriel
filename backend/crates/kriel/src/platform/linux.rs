@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crate::models::{Features, HostPoint, Limits, now_ms};
 
@@ -151,6 +152,11 @@ struct HostSampler {
 #[derive(Default)]
 pub struct HostMetricsSource {
     inner: Mutex<HostSampler>,
+    /// Disk usage for the filesystem containing KRIEL_DATA_DIR, refreshed by a dedicated
+    /// background thread. Keeping statvfs() off Tokio worker threads means a hung/unplugged
+    /// external or network mount can never freeze API/SSE requests; the last known values
+    /// (or the startup values) are reported until the mount responds again.
+    disk: Arc<Mutex<(u64, u64)>>,
 }
 
 fn read_cpu_times() -> Option<(u64, u64)> {
@@ -219,11 +225,22 @@ fn read_temperature() -> Option<f64> {
 }
 
 impl HostMetricsSource {
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(data_dir: &Path) -> Self {
+        let initial = unix::disk_usage(data_dir);
+        let disk = Arc::new(Mutex::new(initial));
+        let disk_thread = disk.clone();
+        let dir = data_dir.to_path_buf();
+        let _ = std::thread::Builder::new().name("kriel-disk-stats".into()).spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(2));
+            let usage = unix::disk_usage(&dir);
+            if let Ok(mut slot) = disk_thread.lock() {
+                *slot = usage;
+            }
+        });
+        HostMetricsSource { inner: Mutex::new(HostSampler::default()), disk }
     }
 
-    pub fn sample(&self, data_dir: &Path) -> HostPoint {
+    pub fn sample(&self, _data_dir: &Path) -> HostPoint {
         let now = now_ms();
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let cpu = match (read_cpu_times(), inner.prev) {
@@ -239,7 +256,7 @@ impl HostMetricsSource {
             inner.prev = Some((total, idle, now));
         }
         let (mem_used, mem_total) = read_meminfo();
-        let (disk_used, disk_total) = unix::disk_usage(data_dir);
+        let (disk_used, disk_total) = *self.disk.lock().unwrap_or_else(|e| e.into_inner());
         HostPoint {
             ts: (now / 10_000) * 10_000,
             resolution: 10,

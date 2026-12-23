@@ -17,7 +17,7 @@ struct HostInner {
 }
 
 impl HostMetricsSource {
-    pub fn new() -> Self {
+    pub fn new(_data_dir: &Path) -> Self {
         let mut sys = System::new();
         sys.refresh_cpu_usage();
         sys.refresh_memory();

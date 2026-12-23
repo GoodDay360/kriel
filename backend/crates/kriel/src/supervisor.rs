@@ -641,7 +641,18 @@ impl AppManager {
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err("Kriel is shutting down".into());
         }
-        let mut child: Child = tokio::process::Command::from(cmd).spawn().map_err(|e| format!("failed to spawn {}: {e}", program.display()))?;
+        let mut child: Child = tokio::process::Command::from(cmd)
+            .spawn()
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::PermissionDenied {
+                    format!(
+                        "failed to spawn {}: {e} (check that the executable bit is set and that KRIEL_DATA_DIR is not mounted noexec; NTFS/FAT/external mounts need exec permission)",
+                        program.display()
+                    )
+                } else {
+                    format!("failed to spawn {}: {e}", program.display())
+                }
+            })?;
         let pid = child.id().ok_or_else(|| "spawned process has no pid".to_string())?;
         let gen = rt.next_generation();
         let started_at = now_ms();
