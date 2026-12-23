@@ -107,7 +107,8 @@ fn env_line_value(v: &str) -> String {
 
 fn write_env_file(dir: &Path, dashboard_port: u16, public_range: (u16, u16), internal_range: (u16, u16), extra: &[(&str, &str)]) -> PathBuf {
     let mut vars: Vec<(String, String)> = vec![
-        ("KRIEL_DASHBOARD_ADDR".into(), format!("127.0.0.1:{dashboard_port}")),
+        ("KRIEL_SERVER_HOST".into(), "127.0.0.1".into()),
+        ("KRIEL_SERVER_PORT".into(), dashboard_port.to_string()),
         ("KRIEL_DATA_DIR".into(), dir.join("data").display().to_string()),
         ("KRIEL_SECRET_KEY".into(), SECRET_KEY.into()),
         ("KRIEL_PUBLIC_PORT_RANGE".into(), format!("{}-{}", public_range.0, public_range.1)),
@@ -141,7 +142,7 @@ fn write_env_file(dir: &Path, dashboard_port: u16, public_range: (u16, u16), int
 fn base_command(env_path: &Path) -> Command {
     let mut cmd = Command::new(kriel_bin());
     for k in [
-        "KRIEL_DASHBOARD_ADDR", "KRIEL_DATA_DIR", "KRIEL_SECRET_KEY", "KRIEL_PUBLIC_PORT_RANGE", "KRIEL_INTERNAL_PORT_RANGE",
+        "KRIEL_SERVER_HOST", "KRIEL_SERVER_PORT", "KRIEL_DASHBOARD_ADDR", "KRIEL_DATA_DIR", "KRIEL_SECRET_KEY", "KRIEL_PUBLIC_PORT_RANGE", "KRIEL_INTERNAL_PORT_RANGE",
         "KRIEL_ALLOWED_ROOTS", "KRIEL_CORS_ORIGINS", "KRIEL_SERVE_FRONTEND", "KRIEL_COOKIE_SECURE", "KRIEL_COOKIE_SAMESITE",
         "KRIEL_MAX_UPLOAD_SIZE", "KRIEL_KEEP_RELEASES", "KRIEL_METRICS_RETENTION", "KRIEL_LOG_RETENTION", "KRIEL_LOG_LEVEL",
         "KRIEL_ADMIN_USER", "KRIEL_ADMIN_PASSWORD", "KRIEL_ENV_FILE",

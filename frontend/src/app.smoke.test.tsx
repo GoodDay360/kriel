@@ -169,7 +169,8 @@ function mockFetch(input: RequestInfo | URL): Promise<Response> {
         env_file_path: "/etc/kriel/.env",
         restart_note: "Restart Kriel to apply backend settings.",
         values: [
-          { key: "KRIEL_DASHBOARD_ADDR", value: "127.0.0.1:8080", secret: false, masked: false, description: "Dashboard bind address" },
+          { key: "KRIEL_SERVER_HOST", value: "127.0.0.1", secret: false, masked: false, description: "Server bind host" },
+          { key: "KRIEL_SERVER_PORT", value: "8080", secret: false, masked: false, description: "Server bind port" },
           { key: "KRIEL_SECRET_KEY", value: "••••••••", secret: true, masked: true, description: "Encryption key" },
         ],
       }),
@@ -312,7 +313,8 @@ describe("app smoke", () => {
     await go("/settings");
     expect(root.textContent).toContain("Appearance");
     expect(root.textContent).toContain("API tokens");
-    expect(root.textContent).toContain("KRIEL_DASHBOARD_ADDR");
+    expect(root.textContent).toContain("KRIEL_SERVER_HOST");
+    expect(root.textContent).toContain("KRIEL_SERVER_PORT");
     expect(root.textContent).toContain("read-only");
   });
 });

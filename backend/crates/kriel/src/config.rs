@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -26,7 +26,8 @@ pub struct EnvVarDesc {
 /// The single list of backend environment variables. `backend/.env.template` must contain
 /// exactly these keys; a unit test enforces the template stays in sync.
 pub const ENV_VARS: &[EnvVarDesc] = &[
-    EnvVarDesc { key: "KRIEL_DASHBOARD_ADDR", description: "Address the dashboard/API listens on.", secret: false },
+    EnvVarDesc { key: "KRIEL_SERVER_HOST", description: "IP address the dashboard/API listens on (127.0.0.1 = local only, 0.0.0.0 = all interfaces).", secret: false },
+    EnvVarDesc { key: "KRIEL_SERVER_PORT", description: "Port the dashboard/API listens on.", secret: false },
     EnvVarDesc { key: "KRIEL_DATA_DIR", description: "Folder for SQLite, releases, app data folders and logs. Empty = platform default.", secret: false },
     EnvVarDesc { key: "KRIEL_SECRET_KEY", description: "Master key encrypting secret app env vars at rest. Empty on first run generates and stores one.", secret: true },
     EnvVarDesc { key: "KRIEL_PUBLIC_PORT_RANGE", description: "Public app port range (inclusive), e.g. 4000-4099. Open this range in the firewall once.", secret: false },
@@ -52,7 +53,8 @@ pub const DEFAULT_KEEP_RELEASES: u32 = 5;
 pub const DEFAULT_METRICS_RETENTION: &str = "7d";
 pub const DEFAULT_LOG_RETENTION: &str = "7d";
 pub const DEFAULT_ADMIN_USER: &str = "admin";
-pub const DEFAULT_DASHBOARD_ADDR: &str = "127.0.0.1:8080";
+pub const DEFAULT_SERVER_HOST: &str = "127.0.0.1";
+pub const DEFAULT_SERVER_PORT: u16 = 8080;
 pub const DEFAULT_COOKIE_SECURE: &str = "auto";
 pub const DEFAULT_COOKIE_SAMESITE: &str = "auto";
 pub const DEFAULT_LOG_LEVEL: &str = "info";
@@ -76,7 +78,8 @@ impl SameSite {
 
 #[derive(Clone, Debug)]
 pub struct Config {
-    pub dashboard_addr: SocketAddr,
+    pub server_host: IpAddr,
+    pub server_port: u16,
     pub data_dir: PathBuf,
     pub secret_key: Option<String>,
     pub secret_key_from_env: bool,
@@ -168,12 +171,28 @@ impl Config {
                 .map_err(|e| err(format!("failed to read {}: {e}", env_file_path.display())))?;
         }
 
-        let dashboard_addr_str = get("KRIEL_DASHBOARD_ADDR").unwrap_or_else(|| DEFAULT_DASHBOARD_ADDR.to_string());
-        let dashboard_addr: SocketAddr = dashboard_addr_str.parse().map_err(|_| {
-            err(format!(
-                "invalid KRIEL_DASHBOARD_ADDR='{dashboard_addr_str}': expected host:port such as 127.0.0.1:8080"
-            ))
-        })?;
+        if raw("KRIEL_DASHBOARD_ADDR").map(|v| !v.trim().is_empty()).unwrap_or(false) {
+            return Err(err(
+                "KRIEL_DASHBOARD_ADDR was replaced by two simpler settings: set KRIEL_SERVER_HOST=127.0.0.1 and KRIEL_SERVER_PORT=8080 (and remove KRIEL_DASHBOARD_ADDR)",
+            ));
+        }
+        let host_str = get("KRIEL_SERVER_HOST").unwrap_or_else(|| DEFAULT_SERVER_HOST.to_string());
+        let server_host: IpAddr = if host_str.eq_ignore_ascii_case("localhost") {
+            IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+        } else {
+            host_str.parse().map_err(|_| {
+                err(format!(
+                    "invalid KRIEL_SERVER_HOST='{host_str}': expected an IP address such as 127.0.0.1, 0.0.0.0 or :: (or localhost)"
+                ))
+            })?
+        };
+        let port_str = get("KRIEL_SERVER_PORT").unwrap_or_else(|| DEFAULT_SERVER_PORT.to_string());
+        let server_port: u16 = port_str
+            .parse()
+            .map_err(|_| err(format!("invalid KRIEL_SERVER_PORT='{port_str}': expected a port number 1-65535")))?;
+        if server_port == 0 {
+            return Err(err(format!("invalid KRIEL_SERVER_PORT='{port_str}': expected a port number 1-65535")));
+        }
 
         let data_dir_str = get("KRIEL_DATA_DIR");
         let data_dir = match data_dir_str {
@@ -292,7 +311,8 @@ impl Config {
         }
 
         Ok(Config {
-            dashboard_addr,
+            server_host,
+            server_port,
             data_dir,
             secret_key_from_env: secret_key.is_some(),
             secret_key,
@@ -331,7 +351,8 @@ impl Config {
     /// Read-only values shown on the dashboard Settings page. Secrets are masked.
     pub fn settings_values(&self, effective_secret_key_present: bool) -> Vec<EnvVarSetting> {
         let mut values: BTreeMap<&'static str, String> = BTreeMap::new();
-        values.insert("KRIEL_DASHBOARD_ADDR", self.dashboard_addr.to_string());
+        values.insert("KRIEL_SERVER_HOST", self.server_host.to_string());
+        values.insert("KRIEL_SERVER_PORT", self.server_port.to_string());
         values.insert("KRIEL_DATA_DIR", self.data_dir.display().to_string());
         values.insert("KRIEL_SECRET_KEY", if self.secret_key.is_some() || effective_secret_key_present { "••••••••".into() } else { String::new() });
         values.insert("KRIEL_PUBLIC_PORT_RANGE", format!("{}-{}", self.public_port_range.0, self.public_port_range.1));
@@ -373,6 +394,10 @@ impl Config {
             .collect()
     }
 
+    pub fn server_addr(&self) -> SocketAddr {
+        SocketAddr::new(self.server_host, self.server_port)
+    }
+
     /// Non-fatal startup hints about deployment-mode configuration.
     pub fn scan_cors_hint(&self) -> Result<(), String> {
         if self.cors_origins.is_empty() && self.cookie_samesite == SameSite::None {
@@ -386,8 +411,9 @@ impl Config {
 
     pub fn sanitized_for_log(&self) -> String {
         format!(
-            "dashboard={} data_dir={} public_range={}-{} internal_range={}-{} env_file={} (exists={})",
-            self.dashboard_addr,
+            "server={}:{} data_dir={} public_range={}-{} internal_range={}-{} env_file={} (exists={})",
+            self.server_host,
+            self.server_port,
             self.data_dir.display(),
             self.public_port_range.0,
             self.public_port_range.1,

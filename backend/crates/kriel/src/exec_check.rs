@@ -106,7 +106,7 @@ pub fn host_firewall_command(public_range: (u16, u16), single_port: Option<u16>)
         crate::models::FirewallInfo {
             public_range_command: ps.clone(),
             other_commands: vec![crate::models::FirewallCommand { name: "Windows Firewall (PowerShell as Administrator)".into(), command: ps }],
-            dashboard_note: "The dashboard listens on KRIEL_DASHBOARD_ADDR (default 127.0.0.1:8080). Open the dashboard port only if you need remote access; prefer an SSH tunnel or a TLS reverse proxy.".into(),
+            dashboard_note: "The dashboard listens on KRIEL_SERVER_HOST:KRIEL_SERVER_PORT (default 127.0.0.1:8080). Open the dashboard port only if you need remote access; prefer an SSH tunnel or a TLS reverse proxy.".into(),
         }
     } else if cfg!(target_os = "macos") {
         crate::models::FirewallInfo {
@@ -115,7 +115,7 @@ pub fn host_firewall_command(public_range: (u16, u16), single_port: Option<u16>)
                 crate::models::FirewallCommand { name: "pfctl (add to /etc/pf.conf, then reload)".into(), command: format!("pass in proto tcp from any to any port {spec}") },
                 crate::models::FirewallCommand { name: "reload pf".into(), command: "sudo pfctl -f /etc/pf.conf && sudo pfctl -e".into() },
             ],
-            dashboard_note: "The dashboard listens on KRIEL_DASHBOARD_ADDR (default 127.0.0.1:8080). Open the dashboard port only if you need remote access; prefer an SSH tunnel or a TLS reverse proxy.".into(),
+            dashboard_note: "The dashboard listens on KRIEL_SERVER_HOST:KRIEL_SERVER_PORT (default 127.0.0.1:8080). Open the dashboard port only if you need remote access; prefer an SSH tunnel or a TLS reverse proxy.".into(),
         }
     } else {
         let other = vec![
@@ -126,7 +126,7 @@ pub fn host_firewall_command(public_range: (u16, u16), single_port: Option<u16>)
         crate::models::FirewallInfo {
             public_range_command: format!("sudo ufw allow {spec}/tcp"),
             other_commands: other,
-            dashboard_note: "The dashboard listens on KRIEL_DASHBOARD_ADDR (default 127.0.0.1:8080). Open the dashboard port only if you need remote access; prefer an SSH tunnel or a TLS reverse proxy.".into(),
+            dashboard_note: "The dashboard listens on KRIEL_SERVER_HOST:KRIEL_SERVER_PORT (default 127.0.0.1:8080). Open the dashboard port only if you need remote access; prefer an SSH tunnel or a TLS reverse proxy.".into(),
         }
     }
 }

@@ -160,7 +160,7 @@ echo
 echo "Kriel installed in $INSTALL_DIR_ABS"
 echo
 echo "Next steps:"
-echo "  1. Edit $ENV_DEST (review KRIEL_DASHBOARD_ADDR and port ranges;"
+echo "  1. Edit $ENV_DEST (review KRIEL_SERVER_HOST/KRIEL_SERVER_PORT and port ranges;"
 echo "     optionally set KRIEL_ADMIN_PASSWORD for the first run)."
 echo "  2. Try it in the foreground:"
 echo "       $BIN_DEST"

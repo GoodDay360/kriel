@@ -257,7 +257,8 @@ Files:
 | Variable | Default | Description |
 |---|---|---|
 | `KRIEL_ENV_FILE` | unset | Path to the `.env` file (pre-config; overridden by `--env-file`). Must exist when set. |
-| `KRIEL_DASHBOARD_ADDR` | `127.0.0.1:8080` | `host:port` for the dashboard/API. Keep `127.0.0.1` unless a TLS reverse proxy is in front or you are inside a container (`0.0.0.0:8080`). |
+| `KRIEL_SERVER_HOST` | `127.0.0.1` | IP address the dashboard/API listens on (`127.0.0.1` = local only, `0.0.0.0` = all interfaces; `localhost` is accepted). Keep loopback unless a TLS reverse proxy is in front, or use `0.0.0.0` inside a container. |
+| `KRIEL_SERVER_PORT` | `8080` | Port the dashboard/API listens on (1-65535). |
 | `KRIEL_DATA_DIR` | empty = platform default | Folder for SQLite, releases, app data, uploads and logs. Relative paths resolve against the current working directory. Platform defaults: Linux `/var/lib/kriel` when running as root or when that folder already exists, otherwise `<binary dir>/kriel-data`; macOS `~/Library/Application Support/Kriel`; Windows `%ProgramData%\Kriel`. |
 | `KRIEL_SECRET_KEY` | empty = auto-generate | Master key for encrypting secret app env vars (AES-256-GCM). If set, must be at least 16 characters. If empty on first run, Kriel generates a random key, stores it in the database and prints it once in the startup log; copy that value into `KRIEL_SECRET_KEY` and back it up. Changing or clearing an explicitly set key later makes previously encrypted secrets undecryptable. |
 | `KRIEL_PUBLIC_PORT_RANGE` | `4000-4099` | Inclusive range for public app ports. Open this single range in your firewall once. |
@@ -290,7 +291,7 @@ Each app can also have its own environment variables and a `.env` file in its da
 
 Kriel never modifies your firewall. It listens on:
 
-- **Dashboard/API:** `KRIEL_DASHBOARD_ADDR` (default `127.0.0.1:8080`, loopback only).
+- **Dashboard/API:** `KRIEL_SERVER_HOST:KRIEL_SERVER_PORT` (default `127.0.0.1:8080`, loopback only).
 - **Public app ports:** every port in `KRIEL_PUBLIC_PORT_RANGE` used by an app, exposed through Kriel's proxy.
 - **Internal app ports:** `KRIEL_INTERNAL_PORT_RANGE`, bound to `127.0.0.1` only. These must never be opened in the firewall.
 
@@ -331,7 +332,7 @@ ssh -L 8080:127.0.0.1:8080 user@your-server
 # then open http://127.0.0.1:8080 locally
 ```
 
-If you need remote dashboard access, put a TLS reverse proxy in front of `127.0.0.1:8080` (or bind `KRIEL_DASHBOARD_ADDR=0.0.0.0:8080` behind a firewall/TLS proxy). Kriel itself serves plain HTTP.
+If you need remote dashboard access, put a TLS reverse proxy in front of `127.0.0.1:8080` (or bind `KRIEL_SERVER_HOST=0.0.0.0` with `KRIEL_SERVER_PORT=8080` behind a firewall/TLS proxy). Kriel itself serves plain HTTP.
 
 **Warning for ports outside the range.** The dashboard shows a warning (and the exact firewall command) when an app's public port lies outside `KRIEL_PUBLIC_PORT_RANGE` (`public_port_in_range=false`, `port_warning`). Such ports will not match the firewall rule above and are not covered by the documentation's default; either move the app into the range or update both the firewall and `ports:` mapping.
 
@@ -437,11 +438,11 @@ The `Dockerfile` is multi-stage:
 - `frontend-builder` (`node:22-alpine` on the build platform): `npm ci`, builds `frontend/dist` with the build arg `VITE_API_BASE_URL` (empty by default = same origin).
 - `frontend` (`nginx:alpine`): `dist` plus `frontend/nginx.conf`; used only by the optional separate-services compose variant below.
 - `backend-builder` (`rust:1-alpine` on the build platform with `tonistiigi/xx`): installs the target C toolchain/sysroot with `xx-apk`, copies `backend/` and stages the built `frontend/dist` into `/src/backend/web-dist` (the path `rust-embed` expects), adds the Rust target for `TARGETPLATFORM` (`x86_64-unknown-linux-musl` for amd64, `armv7-unknown-linux-musleabihf` for arm/v7), cross-compiles with `xx-cargo build --release --locked --bin kriel`, and verifies the result with `xx-verify --static`. No arm/v7 Rust base image or QEMU compilation is required.
-- `final` (`FROM scratch`): only `/kriel`, with `KRIEL_DATA_DIR=/data`, `KRIEL_DASHBOARD_ADDR=0.0.0.0:8080`, `EXPOSE 8080 4000-4099`, `VOLUME /data`, `ENTRYPOINT ["/kriel"]`. Scratch has no shell and no CA certificates; Kriel needs neither.
+- `final` (`FROM scratch`): only `/kriel`, with `KRIEL_DATA_DIR=/data`, `KRIEL_SERVER_HOST=0.0.0.0`, `KRIEL_SERVER_PORT=8080`, `EXPOSE 8080 4000-4099`, `VOLUME /data`, `ENTRYPOINT ["/kriel"]`. Scratch has no shell and no CA certificates; Kriel needs neither.
 
 The default `docker-compose.yml` stack contains only the `kriel` service:
 
-- `env_file: backend/.env` plus `environment:` overrides `KRIEL_DASHBOARD_ADDR=0.0.0.0:8080` and `KRIEL_DATA_DIR=/data` (compose `environment:` wins over `env_file`; real env vars win over env files).
+- `env_file: backend/.env` plus `environment:` overrides `KRIEL_SERVER_HOST=0.0.0.0`, `KRIEL_SERVER_PORT=8080` and `KRIEL_DATA_DIR=/data` (compose `environment:` wins over `env_file`; real env vars win over env files).
 - Ports: `8080:8080` (dashboard/API) and `4000-4099:4000-4099` (public app ports). The mapped app range must match `KRIEL_PUBLIC_PORT_RANGE`; only public ports of apps inside the range mapped here are reachable from the host. If you narrow or widen the Kriel range, edit the `ports:` mapping to match.
 - Volume `kriel-data:/data` for SQLite, releases, app data and logs. `docker compose down -v` deletes it.
 - `restart: unless-stopped`, `init: true`, `stop_grace_period: 30s`.
@@ -571,7 +572,7 @@ Every transition stores a `StateEvent` (state, previous state, reason, timestamp
 - **API tokens:** create tokens in the dashboard Settings -> API tokens (scope `deploy`). A token (`kriel_...`) is shown once, stored hashed with a prefix for identification, and can be revoked. `deploy` scope allows upload, deploy (upload/path), rollback, reading apps/releases/deploys/meta/health - nothing that changes app config, env, tokens or settings. `last_used_at` is recorded. See below for the exact routes.
 - **Secrets:** secret app env vars are encrypted at rest (AES-256-GCM); the master key comes from `KRIEL_SECRET_KEY` or is auto-generated and stored in the database with a one-time log message. Back up the key and data folder together; changing or clearing an explicitly set key makes existing encrypted values unreadable. Dashboard/API keeps secret values masked unless you explicitly reveal them with the eye button in the env editor (`GET /api/apps/{id}/env?reveal=true`, admin session only and audited as `env.revealed`) or export the app's `.env`.
 - **Errors:** all non-2xx responses are JSON `{ "error": { "code": "...", "message": "...", "details": ... } }` with codes such as `validation_error`, `unauthorized`, `forbidden`, `csrf_failed`, `not_found`, `conflict`, `port_in_use`, `payload_too_large`, `rate_limited`, `entrypoint_required`. CORS headers (when the Origin is allowlisted) are present on every response, including errors, SSE and preflights.
-- **Network exposure:** keep `KRIEL_DASHBOARD_ADDR` on loopback and use SSH tunneling or a TLS reverse proxy for remote dashboard access; public app ports are plain HTTP/TCP unless you terminate TLS in front. Do not expose internal app ports.
+- **Network exposure:** keep `KRIEL_SERVER_HOST` on loopback and use SSH tunneling or a TLS reverse proxy for remote dashboard access; public app ports are plain HTTP/TCP unless you terminate TLS in front. Do not expose internal app ports.
 
 The API is documented at runtime by OpenAPI JSON: `GET /api/openapi.json` (generated with utoipa; a snapshot lives in `docs/openapi.yaml`). Public routes are `GET /api/health` (`{ "status": "ok", "version": "..." }`), `GET /api/meta`, `GET /api/openapi.json`, and the auth endpoints (`POST /api/auth/login`, `POST /api/auth/setup`, `POST /api/auth/logout`, `GET /api/auth/me`, which check the session cookie themselves). All other `/api/` routes require a dashboard session (plus `X-CSRF-Token` for mutations) or a scoped Bearer token on the deploy routes listed in `docs/CONTRACT.md`. Responses include `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` and `X-Frame-Options: DENY` security headers.
 

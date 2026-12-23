@@ -35,13 +35,14 @@ pub fn init_tracing_file(config: &Config) -> Result<(), String> {
 pub async fn run_server(config: Config, shutdown: impl Future<Output = ()> + Send + 'static) -> Result<(), String> {
     let state = AppState::new(config.clone())?;
     state.manager.startup().await?;
-    let listener = tokio::net::TcpListener::bind(config.dashboard_addr)
+    let bind_addr = config.server_addr();
+    let listener = tokio::net::TcpListener::bind(bind_addr)
         .await
-        .map_err(|e| format!("cannot bind dashboard address {} (KRIEL_DASHBOARD_ADDR): {e}", config.dashboard_addr))?;
+        .map_err(|e| format!("cannot bind {} (KRIEL_SERVER_HOST / KRIEL_SERVER_PORT): {e}", bind_addr))?;
     tracing::info!(
         "Kriel {} listening on http://{} (data dir {}, env file {})",
         env!("CARGO_PKG_VERSION"),
-        config.dashboard_addr,
+        bind_addr,
         config.data_dir.display(),
         config.env_file_path.display()
     );

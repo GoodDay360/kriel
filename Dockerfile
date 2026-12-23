@@ -76,7 +76,8 @@ COPY --from=backend-builder /kriel /kriel
 # Configuration comes from environment variables (see docker-compose.yml).
 # backend/.env is not baked into the image.
 ENV KRIEL_DATA_DIR=/data \
-    KRIEL_DASHBOARD_ADDR=0.0.0.0:8080
+    KRIEL_SERVER_HOST=0.0.0.0 \
+    KRIEL_SERVER_PORT=8080
 # 8080: dashboard/API. 4000-4099: default KRIEL_PUBLIC_PORT_RANGE for app proxies.
 EXPOSE 8080 4000-4099
 VOLUME ["/data"]
