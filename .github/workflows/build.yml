@@ -58,82 +58,23 @@ jobs:
   backend:
     name: ${{ matrix.artifact }}
     needs: frontend
-    runs-on: ${{ matrix.runs_on }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: linux
-            arch: amd64
-            runs_on: ubuntu-latest
-            target: x86_64-unknown-linux-musl
+          # Linux amd64: statically linked musl binary, full native test suite.
+          - target: x86_64-unknown-linux-musl
+            artifact: kriel-server-linux-amd64
             use_cross: false
             run_tests: true
             musl_tools: true
-            rustflags: ""
-            binary: kriel
-            artifact: kriel-server-linux-amd64
-          - platform: linux
-            arch: arm64
-            runs_on: ubuntu-latest
-            target: aarch64-unknown-linux-musl
-            use_cross: true
-            run_tests: false
-            musl_tools: false
-            rustflags: ""
-            binary: kriel
-            artifact: kriel-server-linux-arm64
-          - platform: linux
-            arch: armv7
-            runs_on: ubuntu-latest
-            target: armv7-unknown-linux-musleabihf
-            use_cross: true
-            run_tests: false
-            musl_tools: false
-            rustflags: ""
-            binary: kriel
+          # Linux armv7: hard-float musl binary, cross-compiled with `cross`.
+          - target: armv7-unknown-linux-musleabihf
             artifact: kriel-server-linux-armv7
-          - platform: macos
-            arch: amd64
-            runs_on: macos-15-intel
-            target: x86_64-apple-darwin
-            use_cross: false
-            run_tests: true
+            use_cross: true
+            run_tests: false
             musl_tools: false
-            rustflags: ""
-            binary: kriel
-            artifact: kriel-server-macos-amd64
-          - platform: macos
-            arch: arm64
-            runs_on: macos-15
-            target: aarch64-apple-darwin
-            use_cross: false
-            run_tests: true
-            musl_tools: false
-            rustflags: ""
-            binary: kriel
-            artifact: kriel-server-macos-arm64
-          - platform: windows
-            arch: amd64
-            runs_on: windows-latest
-            target: x86_64-pc-windows-msvc
-            use_cross: false
-            run_tests: true
-            musl_tools: false
-            # Static MSVC CRT so the binary does not import VCRUNTIME*.dll.
-            rustflags: "-C target-feature=+crt-static"
-            binary: kriel.exe
-            artifact: kriel-server-windows-amd64.exe
-          - platform: windows
-            arch: arm64
-            runs_on: windows-11-arm
-            target: aarch64-pc-windows-msvc
-            use_cross: false
-            run_tests: true
-            musl_tools: false
-            rustflags: "-C target-feature=+crt-static"
-            binary: kriel.exe
-            artifact: kriel-server-windows-arm64.exe
     steps:
       - uses: actions/checkout@v4
 
@@ -183,42 +124,33 @@ jobs:
           cp -R frontend/dist/. backend/web-dist/
           test -f backend/web-dist/index.html
 
-      - name: Run tests
+      - name: Run tests (linux amd64)
         if: ${{ matrix.run_tests }}
         working-directory: backend
         shell: bash
-        env:
-          RUSTFLAGS: ${{ matrix.rustflags }}
         run: |
           set -euo pipefail
-          if [ "${{ matrix.target }}" = "x86_64-unknown-linux-musl" ]; then
-            # Integration tests spawn the kriel-testapp binary, so build workspace binaries first.
-            cargo build --workspace --locked --target "${{ matrix.target }}"
-            cargo test --workspace --locked --target "${{ matrix.target }}"
-          else
-            cargo build --workspace --locked
-            cargo test --workspace --locked
-          fi
+          # Integration tests spawn the kriel-testapp binary, so build workspace binaries first.
+          cargo build --workspace --locked --target "${{ matrix.target }}"
+          cargo test --workspace --locked --target "${{ matrix.target }}"
 
-      - name: Build release with cross
+      - name: Build release (cross)
         if: ${{ matrix.use_cross }}
         working-directory: backend
         shell: bash
         run: cross build --release --locked --workspace --target "${{ matrix.target }}"
 
-      - name: Build release
+      - name: Build release (native)
         if: ${{ !matrix.use_cross }}
         working-directory: backend
         shell: bash
-        env:
-          RUSTFLAGS: ${{ matrix.rustflags }}
         run: cargo build --release --locked --workspace --target "${{ matrix.target }}"
 
       - name: Stage binary
         shell: bash
         run: |
           set -euo pipefail
-          SRC="backend/target/${{ matrix.target }}/release/${{ matrix.binary }}"
+          SRC="backend/target/${{ matrix.target }}/release/kriel"
           if [ ! -f "$SRC" ]; then
             echo "::error::Expected binary not found: $SRC"
             exit 1
@@ -228,7 +160,6 @@ jobs:
           ls -lh "dist/${{ matrix.artifact }}"
 
       - name: Verify static linking (Linux musl)
-        if: ${{ matrix.platform == 'linux' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -247,77 +178,6 @@ jobs:
             exit 1
           fi
           echo "OK: $BIN is statically linked with no NEEDED entries"
-
-      - name: Verify system-only dylibs (macOS)
-        if: ${{ matrix.platform == 'macos' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          BIN="dist/${{ matrix.artifact }}"
-          file "$BIN"
-          echo "--- otool -L $BIN ---"
-          otool -L "$BIN"
-          BAD=0
-          while IFS= read -r lib; do
-            [ -n "$lib" ] || continue
-            case "$lib" in
-              /System/Library/*|/usr/lib/*) ;;
-              *)
-                echo "::error::Non-system dylib dependency in $BIN: $lib"
-                BAD=1
-                ;;
-            esac
-          done < <(otool -L "$BIN" | tail -n +2 | awk '{print $1}')
-          if [ "$BAD" -ne 0 ]; then
-            exit 1
-          fi
-          echo "OK: $BIN links only /System/Library and /usr/lib dylibs"
-
-      - name: Set up MSVC developer tools
-        if: ${{ matrix.platform == 'windows' }}
-        uses: ilammy/msvc-dev-cmd@v1
-
-      - name: Verify system-only DLL imports (Windows)
-        if: ${{ matrix.platform == 'windows' }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $bin = "dist/${{ matrix.artifact }}"
-          Write-Host "--- dumpbin /dependents $bin ---"
-          $dump = & dumpbin /dependents $bin 2>&1
-          $code = $LASTEXITCODE
-          $dump | ForEach-Object { Write-Host $_ }
-          if ($code -ne 0) { throw "dumpbin failed with exit code $code" }
-
-          $allowedExact = @(
-            'kernel32.dll', 'kernelbase.dll', 'ntdll.dll', 'advapi32.dll', 'user32.dll',
-            'ws2_32.dll', 'bcrypt.dll', 'ole32.dll', 'oleaut32.dll', 'shell32.dll',
-            'shlwapi.dll', 'rpcrt4.dll', 'secur32.dll', 'iphlpapi.dll', 'netapi32.dll',
-            'userenv.dll', 'wtsapi32.dll', 'powrprof.dll', 'dbghelp.dll', 'psapi.dll',
-            'version.dll', 'crypt32.dll', 'ucrtbase.dll', 'msvcrt.dll'
-          )
-          $imports = @()
-          foreach ($line in $dump) {
-            if ($line -match '^\s+([A-Za-z0-9_.\-]+\.dll)\s*$') {
-              $imports += $Matches[1].ToLowerInvariant()
-            }
-          }
-          if ($imports.Count -eq 0) {
-            throw "Could not parse any DLL imports from dumpbin output for $bin"
-          }
-          $bad = @()
-          foreach ($dll in $imports) {
-            if ($allowedExact -contains $dll) { continue }
-            if ($dll -like 'api-ms-win-*') { continue }
-            # vcruntime*, msvcp* and every non-Windows DLL are rejected here.
-            $bad += $dll
-          }
-          Write-Host "Imports: $($imports -join ', ')"
-          if ($bad.Count -gt 0) {
-            Write-Host "::error::Non-system DLL imports in $bin : $($bad -join ', ')"
-            throw "Binary imports non-system DLLs: $($bad -join ', ')"
-          }
-          Write-Host "OK: all imported DLLs are allowed Windows system DLLs"
 
       - name: Upload ${{ matrix.artifact }}
         uses: actions/upload-artifact@v4
@@ -361,10 +221,10 @@ jobs:
           name: frontend-dist
           path: frontend-dist
 
-      - name: Download server artifacts
+      - name: Download Linux server artifacts
         uses: actions/download-artifact@v4
         with:
-          pattern: kriel-server-*
+          pattern: kriel-server-linux-*
           path: dist
           merge-multiple: true
 
@@ -373,12 +233,7 @@ jobs:
           set -euo pipefail
           for f in \
             kriel-server-linux-amd64 \
-            kriel-server-linux-arm64 \
-            kriel-server-linux-armv7 \
-            kriel-server-macos-amd64 \
-            kriel-server-macos-arm64 \
-            kriel-server-windows-amd64.exe \
-            kriel-server-windows-arm64.exe; do
+            kriel-server-linux-armv7; do
             if [ ! -f "dist/$f" ]; then
               echo "::error::Missing build artifact: dist/$f"
               exit 1
@@ -407,7 +262,7 @@ jobs:
             echo "::error::RELEASE_TAG/VERSION not derived"
             exit 1
           fi
-          NOTES="Kriel ${RELEASE_TAG}. Static single-file server binaries for Linux (musl), macOS and Windows, plus kriel-frontend-${VERSION}.zip for separate-services deployments."
+          NOTES="Kriel ${RELEASE_TAG}. Static single-file Linux server binaries for amd64 and armv7 (musl), plus kriel-frontend-${VERSION}.zip for separate-services deployments."
           if gh release view "$RELEASE_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
             echo "Release $RELEASE_TAG already exists; uploading assets with --clobber"
           else
@@ -439,12 +294,7 @@ jobs:
           fi
           gh release upload "$RELEASE_TAG" \
             dist/kriel-server-linux-amd64 \
-            dist/kriel-server-linux-arm64 \
             dist/kriel-server-linux-armv7 \
-            dist/kriel-server-macos-amd64 \
-            dist/kriel-server-macos-arm64 \
-            dist/kriel-server-windows-amd64.exe \
-            dist/kriel-server-windows-arm64.exe \
             "$FRONTEND_ZIP" \
             --repo "$GH_REPO" \
             --clobber
@@ -499,7 +349,7 @@ jobs:
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
         with:
-          platforms: arm,arm64
+          platforms: arm
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
