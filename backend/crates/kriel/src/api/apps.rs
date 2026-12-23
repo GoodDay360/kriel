@@ -742,6 +742,7 @@ pub async fn stream_logs(State(state): State<Arc<ServerState>>, Path(id): Path<S
     state.db.get_app(&id)?.ok_or_else(|| ApiError::not_found("app not found"))?;
     let rt = state.manager.get_runtime(&id).ok_or_else(|| ApiError::not_found("app runtime not found"))?;
     let mut rx = rt.logs.subscribe();
+    let mut shutdown_rx = state.shutdown_tx.subscribe();
     let stream_filter = q.stream.clone().unwrap_or_default();
     let search = q.search.clone().unwrap_or_default().to_ascii_lowercase();
     let initial = rt.logs.tail(q.stream.as_deref(), q.search.as_deref(), 500, None);
@@ -752,19 +753,29 @@ pub async fn stream_logs(State(state): State<Arc<ServerState>>, Path(id): Path<S
             yield Ok(Event::default().event("log").data(data));
         }
         loop {
-            match rx.recv().await {
-                Ok(line) => {
-                    if !stream_filter.is_empty() && stream_filter != "all" && line.stream != stream_filter {
-                        continue;
+            if *shutdown_rx.borrow() {
+                break;
+            }
+            tokio::select! {
+                changed = shutdown_rx.changed() => {
+                    if changed.is_err() || *shutdown_rx.borrow() {
+                        break;
                     }
-                    if !search.is_empty() && !line.line.to_ascii_lowercase().contains(&search) {
-                        continue;
-                    }
-                    let data = serde_json::to_string(&line).unwrap_or_else(|_| "{}".into());
-                    yield Ok(Event::default().event("log").data(data));
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                msg = rx.recv() => match msg {
+                    Ok(line) => {
+                        if !stream_filter.is_empty() && stream_filter != "all" && line.stream != stream_filter {
+                            continue;
+                        }
+                        if !search.is_empty() && !line.line.to_ascii_lowercase().contains(&search) {
+                            continue;
+                        }
+                        let data = serde_json::to_string(&line).unwrap_or_else(|_| "{}".into());
+                        yield Ok(Event::default().event("log").data(data));
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
             }
         }
     };
@@ -823,6 +834,7 @@ pub async fn host_metrics(State(state): State<Arc<ServerState>>, Query(q): Query
 #[utoipa::path(get, path = "/api/stream", responses((status = 200, description = "SSE stream with events snapshot, state and deploy")), security(("session" = [])))]
 pub async fn stream_events(State(state): State<Arc<ServerState>>, _auth: AuthCtx) -> Response {
     let mut rx = state.events_tx.subscribe();
+    let mut shutdown_rx = state.shutdown_tx.subscribe();
     let state2 = state.clone();
     let snapshot = move |st: &Arc<ServerState>| -> String {
         let apps = st.db.list_apps().unwrap_or_default();
@@ -837,7 +849,15 @@ pub async fn stream_events(State(state): State<Arc<ServerState>>, _auth: AuthCtx
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         ticker.tick().await;
         loop {
+            if *shutdown_rx.borrow() {
+                break;
+            }
             tokio::select! {
+                changed = shutdown_rx.changed() => {
+                    if changed.is_err() || *shutdown_rx.borrow() {
+                        break;
+                    }
+                }
                 _ = ticker.tick() => {
                     let data = snapshot(&state2);
                     yield Ok(Event::default().event("snapshot").data(data));

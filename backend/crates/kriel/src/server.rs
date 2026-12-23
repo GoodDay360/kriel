@@ -1,8 +1,13 @@
 use std::future::Future;
-use std::sync::Arc;
+use std::time::Duration;
 
 use crate::config::Config;
 use crate::state::AppState;
+
+/// How long the dashboard listener may take to finish in-flight HTTP responses after SSE
+/// streams have been told to close. After this the listener task is aborted so Ctrl+C /
+/// SIGTERM never hangs on open browser connections.
+const SERVER_SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 
 pub fn init_tracing_stderr(level: &str) {
     let filter = tracing_subscriber::EnvFilter::try_new(format!("{level},hyper=warn,hyper_util=warn,h2=warn")).unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
@@ -22,6 +27,11 @@ pub fn init_tracing_file(config: &Config) -> Result<(), String> {
 
 /// Start Kriel: connect persistence, bind proxies, start background loops, bind the dashboard
 /// and serve until `shutdown` resolves, then gracefully stop all apps. Tracing must be initialized.
+///
+/// Shutdown order: flip the shared shutdown watch (SSE live streams and log streams end
+/// immediately), wait briefly for regular HTTP responses to finish, abort the listener if
+/// anything is still open, then stop app processes and proxies. Open browser tabs holding
+/// `/api/stream` or `/api/apps/{id}/logs/stream` connections therefore cannot block Ctrl+C.
 pub async fn run_server(config: Config, shutdown: impl Future<Output = ()> + Send + 'static) -> Result<(), String> {
     let state = AppState::new(config.clone())?;
     state.manager.startup().await?;
@@ -35,12 +45,52 @@ pub async fn run_server(config: Config, shutdown: impl Future<Output = ()> + Sen
         config.data_dir.display(),
         config.env_file_path.display()
     );
-    let state2: Arc<AppState> = state.clone();
-    let serve_res = crate::api::serve(state.clone(), listener, async move {
-        shutdown.await;
+
+    let mut watch_for_axum = state.shutdown_tx.subscribe();
+    let serve_task = tokio::spawn(crate::api::serve(state.clone(), listener, async move {
+        while !*watch_for_axum.borrow() {
+            if watch_for_axum.changed().await.is_err() {
+                break;
+            }
+        }
+    }));
+    let mut serve_task = serve_task;
+    tokio::pin!(shutdown);
+
+    let shutdown_requested = tokio::select! {
+        _ = &mut shutdown => true,
+        res = &mut serve_task => {
+            // The dashboard listener ended on its own (error or unexpected exit).
+            let _ = state.shutdown_tx.send(true);
+            state.manager.shutdown().await;
+            return match res {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(e)) => Err(format!("dashboard server error: {e}")),
+                Err(e) => Err(format!("dashboard server task failed: {e}")),
+            };
+        }
+    };
+    if shutdown_requested {
         tracing::info!("shutdown requested; stopping apps and proxies");
-    })
-    .await;
-    state2.manager.shutdown().await;
-    serve_res.map_err(|e| format!("dashboard server error: {e}"))
+    }
+
+    // 1. End live SSE streams and ask axum to shut down gracefully.
+    let _ = state.shutdown_tx.send(true);
+
+    // 2. Give normal in-flight requests a short grace period, then force-close anything left.
+    match tokio::time::timeout(SERVER_SHUTDOWN_GRACE, &mut serve_task).await {
+        Ok(Ok(Ok(()))) => {}
+        Ok(Ok(Err(e))) => tracing::warn!("dashboard server error during shutdown: {e}"),
+        Ok(Err(e)) => tracing::warn!("dashboard server task error during shutdown: {e}"),
+        Err(_) => {
+            serve_task.abort();
+            let _ = serve_task.await;
+            tracing::warn!("dashboard connections did not finish within {}s; closed them", SERVER_SHUTDOWN_GRACE.as_secs());
+        }
+    }
+
+    // 3. Stop apps and close app proxy listeners.
+    state.manager.shutdown().await;
+    tracing::info!("Kriel stopped");
+    Ok(())
 }

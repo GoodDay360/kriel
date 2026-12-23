@@ -1537,3 +1537,52 @@ async fn url_fetch_single_executable_and_archive() {
         "audit should record URL fetches: {audit}"
     );
 }
+
+// ============================================================================
+// Test 8: Ctrl+C / SIGINT shutdown is not blocked by open SSE live streams.
+// ============================================================================
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sigint_shutdown_closes_open_sse_streams_and_exits() {
+    let mut s = TestServer::start(&[]).await;
+    let mut sse = s
+        .client
+        .get(format!("{}/api/stream", s.base))
+        .header(ACCEPT, "text/event-stream")
+        .send()
+        .await
+        .expect("open /api/stream");
+    assert_eq!(sse.status(), StatusCode::OK);
+    let first = read_sse_until(&mut sse, "event: snapshot", Duration::from_secs(5)).await;
+    assert!(first.contains("event: snapshot"));
+
+    // Keep the SSE response open (like a browser dashboard tab) and send Ctrl+C (SIGINT).
+    let mut child = s.child.take().expect("child process");
+    let started = Instant::now();
+    unsafe {
+        libc::kill(child.id() as i32, libc::SIGINT);
+    }
+    let mut status = None;
+    while started.elapsed() < Duration::from_secs(6) {
+        if let Ok(Some(st)) = child.try_wait() {
+            status = Some(st);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(80)).await;
+    }
+    let elapsed = started.elapsed();
+    assert!(status.is_some(), "Kriel did not exit within 6s after SIGINT with an open SSE connection");
+    assert!(status.unwrap().success(), "Kriel should exit cleanly after SIGINT");
+    assert!(elapsed < Duration::from_secs(4), "shutdown took too long with an open SSE stream: {elapsed:?}");
+    // The SSE response must have ended too (or been reset) rather than hanging forever.
+    let ended = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            match sse.chunk().await {
+                Ok(Some(_)) => continue,
+                _ => break,
+            }
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "SSE stream did not end after shutdown");
+}

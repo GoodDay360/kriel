@@ -28,6 +28,8 @@ pub struct AppState {
     pub manager: Arc<AppManager>,
     pub host_metrics: Arc<platform::HostMetricsSource>,
     pub events_tx: broadcast::Sender<ServerEvent>,
+    /// Flipped to true during graceful shutdown so open SSE streams end immediately.
+    pub shutdown_tx: tokio::sync::watch::Sender<bool>,
     pub started_at: i64,
     pub data_version: &'static str,
 }
@@ -74,6 +76,7 @@ impl AppState {
         }
 
         let (events_tx, _) = broadcast::channel(1024);
+        let (shutdown_tx, _) = tokio::sync::watch::channel(false);
         let host_metrics = Arc::new(platform::HostMetricsSource::new());
         let state = Arc::new_cyclic(|weak: &Weak<AppState>| {
             let manager = Arc::new(AppManager::new(weak.clone()));
@@ -87,6 +90,7 @@ impl AppState {
                 manager,
                 host_metrics,
                 events_tx,
+                shutdown_tx,
                 started_at: now_ms(),
                 data_version: env!("CARGO_PKG_VERSION"),
             }
@@ -119,6 +123,10 @@ impl AppState {
 
     pub fn emit(&self, ev: ServerEvent) {
         let _ = self.events_tx.send(ev);
+    }
+
+    pub fn shutdown_sender(&self) -> tokio::sync::watch::Sender<bool> {
+        self.shutdown_tx.clone()
     }
 
     pub fn host_live(&self) -> HostLive {
