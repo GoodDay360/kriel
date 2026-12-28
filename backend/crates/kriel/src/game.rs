@@ -1023,7 +1023,7 @@ pub async fn create(state: &Arc<ServerState>, req: GameCreate, actor: &str) -> R
         health_interval_secs: Some(5),
         health_timeout_secs: Some(3),
         health_failure_threshold: Some(5),
-        restart_policy: Some(RestartPolicy::OnFailure),
+        restart_policy: Some(RestartPolicy::Never),
         start_timeout_secs: Some(300),
         grace_secs: Some(30),
         env_port_var: None,

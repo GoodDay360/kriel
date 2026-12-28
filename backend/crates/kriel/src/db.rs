@@ -12,6 +12,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (3, include_str!("../migrations/0003_game_services.sql")),
     (4, include_str!("../migrations/0004_game_backups.sql")),
     (5, include_str!("../migrations/0005_game_jvm_settings.sql")),
+    (6, include_str!("../migrations/0006_game_no_auto_restart.sql")),
 ];
 
 pub struct Db {
