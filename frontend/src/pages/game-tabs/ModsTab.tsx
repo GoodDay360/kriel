@@ -68,9 +68,25 @@ export function GameModsTab(props: { game: GameServerDetail }): any {
 
   const modsQuery = createQuery(() => ({
     queryKey: ["game-mods", props.game.id],
-    queryFn: () => getGameMods(props.game.id, true),
+    queryFn: () => getGameMods(props.game.id, false),
     staleTime: 10_000,
   }));
+  const [checkingUpdates, setCheckingUpdates] = createSignal(false);
+  const checkUpdates = async () => {
+    if (checkingUpdates()) return;
+    setCheckingUpdates(true);
+    try {
+      const updated = await getGameMods(props.game.id, true);
+      qc.setQueryData(["game-mods", props.game.id], updated);
+      const n = updated.filter((m) => m.update_available).length;
+      if (n > 0) toast.info(`${n} mod update${n === 1 ? "" : "s"} available`, "Click Update all or update a mod individually.");
+      else toast.info("All installed mods are up to date");
+    } catch (err) {
+      toastError(err, "Could not check mod updates");
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
   const mods = () => modsQuery.data ?? [];
   const installedIds = () => new Set(mods().map((m) => m.project_id));
 
@@ -215,7 +231,7 @@ export function GameModsTab(props: { game: GameServerDetail }): any {
             <Button size="sm" variant="ghost" icon="upload" loading={uploadingMod()} disabled={uploadingMod()} onClick={() => modFileInput?.click()}>
               Upload .jar
             </Button>
-            <Button size="sm" variant="ghost" icon="refresh" loading={modsQuery.isFetching} onClick={() => void modsQuery.refetch()}>
+            <Button size="sm" variant="ghost" icon="refresh" loading={checkingUpdates()} disabled={checkingUpdates()} onClick={() => void checkUpdates()}>
               Check updates
             </Button>
             <Button

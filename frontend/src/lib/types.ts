@@ -490,6 +490,8 @@ export interface GameUpdate {
   memory_mb?: number;
   xms_mb?: number;
   custom_args?: string;
+  public_port?: number;
+  internal_port?: number;
   motd?: string;
   backup_enabled?: boolean;
   backup_interval_hours?: number;

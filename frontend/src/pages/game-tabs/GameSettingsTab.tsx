@@ -6,6 +6,7 @@ import { confirmDialog } from "../../lib/confirm";
 import { navigate } from "../../lib/location";
 import { toast, toastError } from "../../lib/toast";
 import { formatDateTime } from "../../lib/format";
+import { meta } from "../../lib/session";
 import { Button, Card, Field } from "../../components/ui";
 import { Icon } from "../../components/icons";
 
@@ -14,10 +15,14 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
   const [memory, setMemory] = createSignal(String(props.game.memory_mb));
   const [xms, setXms] = createSignal(String(props.game.xms_mb));
   const [customArgs, setCustomArgs] = createSignal(props.game.custom_args);
+  const [publicPort, setPublicPort] = createSignal(String(props.game.public_port));
+  const [internalPort, setInternalPort] = createSignal(String(props.game.internal_port));
   const [motd, setMotd] = createSignal(props.game.motd);
   const [error, setError] = createSignal<string | null>(null);
   const [xmsError, setXmsError] = createSignal<string | null>(null);
   const [argsError, setArgsError] = createSignal<string | null>(null);
+  const [publicPortError, setPublicPortError] = createSignal<string | null>(null);
+  const [internalPortError, setInternalPortError] = createSignal<string | null>(null);
 
   const saveMut = createMutation(() => ({
     mutationFn: () =>
@@ -25,12 +30,14 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
         memory_mb: Number(memory()),
         xms_mb: Number(xms()),
         custom_args: customArgs().trim(),
+        public_port: Number(publicPort()),
+        internal_port: Number(internalPort()),
         motd: motd().trim() || "A Minecraft Server",
       }),
     onSuccess: (detail) => {
       qc.setQueryData(["game", props.game.id], detail);
       void qc.invalidateQueries({ queryKey: ["games"] });
-      toast.success("Settings saved", "Restart the server to apply memory or JVM argument changes.");
+      toast.success("Settings saved", "Public port changes apply live. Internal port changes restart a running server. Memory and JVM args apply on the next restart.");
       props.onChanged();
     },
     onError: (err) => toastError(err, "Could not save settings"),
@@ -71,6 +78,20 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
       ok = false;
     } else {
       setArgsError(null);
+    }
+    const pub = Number(publicPort());
+    if (!Number.isInteger(pub) || pub < 1 || pub > 65535) {
+      setPublicPortError("Public port must be an integer from 1 to 65535.");
+      ok = false;
+    } else {
+      setPublicPortError(null);
+    }
+    const internal = Number(internalPort());
+    if (!Number.isInteger(internal) || internal < 1 || internal > 65535) {
+      setInternalPortError("Internal port must be an integer from 1 to 65535.");
+      ok = false;
+    } else {
+      setInternalPortError(null);
     }
     return ok;
   };
@@ -123,6 +144,38 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
                 step="64"
                 value={xms()}
                 onInput={(e) => setXms(e.currentTarget.value)}
+              />
+            </Field>
+            <Field
+              label="Public port"
+              for="gs-public-port"
+              error={publicPortError()}
+              hint={`Players connect to this port through Kriel's TCP proxy. Default range ${meta()?.defaults.public_port_range?.[0] ?? 4000}–${meta()?.defaults.public_port_range?.[1] ?? 4099}.`}
+            >
+              <input
+                id="gs-public-port"
+                class="input mono-input"
+                type="number"
+                min="1"
+                max="65535"
+                value={publicPort()}
+                onInput={(e) => setPublicPort(e.currentTarget.value)}
+              />
+            </Field>
+            <Field
+              label="Internal port"
+              for="gs-internal-port"
+              error={internalPortError()}
+              hint={`Loopback port Minecraft binds. Written to server.properties server-port. Range ${meta()?.defaults.internal_port_range?.[0] ?? 20000}–${meta()?.defaults.internal_port_range?.[1] ?? 29999}.`}
+            >
+              <input
+                id="gs-internal-port"
+                class="input mono-input"
+                type="number"
+                min="1"
+                max="65535"
+                value={internalPort()}
+                onInput={(e) => setInternalPort(e.currentTarget.value)}
               />
             </Field>
             <Field label="MOTD" for="gs-motd" hint="Updates server.properties motd= when saved.">

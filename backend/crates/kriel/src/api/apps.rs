@@ -412,7 +412,7 @@ pub async fn get_app(State(state): State<Arc<ServerState>>, Path(id): Path<Strin
     Ok(Json(detail_for(&state, &id)?))
 }
 
-fn validate_update(state: &ServerState, old: &AppRecord, upd: &AppUpdate) -> Result<AppRecord, ApiError> {
+pub(crate) fn validate_update(state: &ServerState, old: &AppRecord, upd: &AppUpdate) -> Result<AppRecord, ApiError> {
     let mut new = old.clone();
     if let Some(n) = &upd.name {
         let n = validate_name(n)?;

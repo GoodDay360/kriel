@@ -1095,7 +1095,8 @@ pub async fn create(state: &Arc<ServerState>, req: GameCreate, actor: &str) -> R
 
 pub async fn update(state: &Arc<ServerState>, app_id: &str, upd: GameUpdate, actor: &str) -> Result<GameServerDetail, ApiError> {
     let mut game = state.db.get_game(app_id)?.ok_or_else(|| ApiError::not_found("game server not found"))?;
-    let mut app = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("game server app not found"))?;
+    let old_app = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("game server app not found"))?;
+    let mut app = old_app.clone();
     let mut launch_changed = false;
     if let Some(m) = upd.memory_mb {
         if !(256..=262144).contains(&m) {
@@ -1120,6 +1121,29 @@ pub async fn update(state: &Arc<ServerState>, app_id: &str, upd: GameUpdate, act
     }
     if launch_changed && game.install_state == "ready" {
         app.args_template = build_launch_args(game.memory_mb, game.xms_mb, &game.custom_args);
+    }
+    let ports_requested = upd.public_port.is_some() || upd.internal_port.is_some();
+    if ports_requested {
+        let app_upd = AppUpdate {
+            public_port: upd.public_port,
+            internal_port: upd.internal_port,
+            args_template: if launch_changed && game.install_state == "ready" { Some(app.args_template.clone()) } else { None },
+            ..Default::default()
+        };
+        let new_app = crate::api::apps::validate_update(state, &old_app, &app_upd)?;
+        let internal_changed = old_app.internal_port != new_app.internal_port;
+        if internal_changed {
+            update_properties_port(Path::new(&game.server_dir), new_app.internal_port);
+        }
+        state.db.update_app(&new_app)?;
+        if let Err(e) = state.manager.apply_updated_app(state, &old_app, &new_app, internal_changed).await {
+            if internal_changed {
+                update_properties_port(Path::new(&game.server_dir), old_app.internal_port);
+            }
+            return Err(e);
+        }
+        app = new_app;
+    } else if launch_changed && game.install_state == "ready" {
         state.db.update_app(&app)?;
     }
     if let Some(motd) = upd.motd {
@@ -1170,6 +1194,34 @@ pub async fn update(state: &Arc<ServerState>, app_id: &str, upd: GameUpdate, act
         ),
     );
     detail(state, app_id)
+}
+
+fn update_properties_port(server_dir: &Path, internal_port: u16) {
+    let path = server_dir.join("server.properties");
+    let Ok(text) = fs::read_to_string(&path) else { return };
+    let mut out: Vec<String> = Vec::new();
+    let mut found_port = false;
+    let mut found_ip = false;
+    for line in text.lines() {
+        if line.starts_with("server-port=") {
+            out.push(format!("server-port={internal_port}"));
+            found_port = true;
+        } else if line.starts_with("server-ip=") {
+            out.push("server-ip=127.0.0.1".to_string());
+            found_ip = true;
+        } else {
+            out.push(line.to_string());
+        }
+    }
+    if !found_port {
+        out.push(format!("server-port={internal_port}"));
+    }
+    if !found_ip {
+        out.push("server-ip=127.0.0.1".to_string());
+    }
+    let mut content = out.join("\n");
+    content.push('\n');
+    let _ = fs::write(path, content);
 }
 
 fn update_properties_motd(server_dir: &Path, motd: &str) {

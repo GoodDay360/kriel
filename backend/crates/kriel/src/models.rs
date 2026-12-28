@@ -916,6 +916,8 @@ pub struct GameUpdate {
     pub memory_mb: Option<u32>,
     pub xms_mb: Option<u32>,
     pub custom_args: Option<String>,
+    pub public_port: Option<u16>,
+    pub internal_port: Option<u16>,
     pub motd: Option<String>,
     pub backup_enabled: Option<bool>,
     pub backup_interval_hours: Option<u32>,
