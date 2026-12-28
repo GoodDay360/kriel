@@ -25,6 +25,25 @@ pub struct ExitInfo {
     pub code: Option<i32>,
 }
 
+fn game_pid_file(state: &ServerState, app_id: &str) -> PathBuf {
+    state.config.data_dir.join("run").join(format!("{app_id}.pid"))
+}
+
+fn write_game_pid_file(path: &Path, pid: u32) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, pid.to_string());
+}
+
+fn remove_game_pid_if_matches(path: &Path, pid: u32) {
+    if let Ok(text) = std::fs::read_to_string(path) {
+        if text.trim() == pid.to_string() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct ProcessCtl {
     pub pid: u32,
@@ -657,6 +676,13 @@ impl AppManager {
             })?;
         let pid = child.id().ok_or_else(|| "spawned process has no pid".to_string())?;
         let stdin = child.stdin.take();
+        let pid_file = if app.kind == "game" {
+            let pf = game_pid_file(state, &app.id);
+            write_game_pid_file(&pf, pid);
+            Some(pf)
+        } else {
+            None
+        };
         let gen = rt.next_generation();
         let started_at = now_ms();
         let (exit_tx, exit_rx) = watch::channel(None);
@@ -692,6 +718,9 @@ impl AppManager {
                 Ok(s) => ExitInfo { success: s.success(), code: s.code() },
                 Err(_) => ExitInfo { success: false, code: None },
             };
+            if let Some(pf) = &pid_file {
+                remove_game_pid_if_matches(pf, pid);
+            }
             let _ = exit_tx.send(Some(info.clone()));
             // If Kriel is shutting down or the process was never promoted, the exit handler
             // simply sees that it is not the current process and ignores it.
@@ -699,7 +728,11 @@ impl AppManager {
             mgr.handle_process_exit(rt2, gen, info).await;
         });
         if self.shutting_down.load(Ordering::SeqCst) {
-            self.stop_ctl(rt, ctl.clone(), 3).await;
+            if app.kind == "game" {
+                self.stop_ctl_graceful_only(rt, ctl.clone()).await;
+            } else {
+                self.stop_ctl(rt, ctl.clone(), 3).await;
+            }
             return Err("Kriel is shutting down".into());
         }
         Ok(ctl)
@@ -800,6 +833,62 @@ impl AppManager {
         platform::cleanup_after_exit(&ctl.platform);
     }
 
+    /// Stop a process gracefully and wait for it to exit without ever force-killing it.
+    /// Used for Minecraft/game servers so they can save the world and shut down normally.
+    pub async fn stop_ctl_graceful_only(&self, rt: &Arc<AppRuntime>, ctl: Arc<ProcessCtl>) {
+        ctl.intentional.store(true, Ordering::SeqCst);
+        let pid = ctl.pid;
+        tracing::info!("[{}] stopping pid {pid}; waiting for normal shutdown (no force kill)", rt.app_id);
+        platform::signal_graceful(pid, &ctl.platform);
+        let mut rx = ctl.exit_rx.clone();
+        loop {
+            if rx.borrow().is_some() {
+                break;
+            }
+            if rx.changed().await.is_err() {
+                break;
+            }
+        }
+        platform::cleanup_after_exit(&ctl.platform);
+    }
+
+    async fn stop_ctl_for_app(&self, rt: &Arc<AppRuntime>, ctl: Arc<ProcessCtl>, grace_secs: u32, app: &AppRecord) {
+        if app.kind == "game" {
+            self.stop_ctl_graceful_only(rt, ctl).await;
+        } else {
+            self.stop_ctl(rt, ctl, grace_secs).await;
+        }
+    }
+
+    /// After a Kriel restart, a previous Minecraft process may still be shutting down.
+    /// Wait for it to exit before launching a replacement on the same port.
+    async fn wait_for_old_game_process(&self, state: &Arc<ServerState>, app: &AppRecord) {
+        if app.kind != "game" {
+            return;
+        }
+        let path = game_pid_file(state, &app.id);
+        let mut logged = false;
+        loop {
+            let Ok(text) = std::fs::read_to_string(&path) else { return };
+            let Ok(old_pid) = text.trim().parse::<u32>() else {
+                let _ = std::fs::remove_file(&path);
+                return;
+            };
+            if !platform::process_alive(old_pid) {
+                let _ = std::fs::remove_file(&path);
+                return;
+            }
+            if !logged {
+                tracing::info!("[{}] previous game server process (pid {old_pid}) is still shutting down; waiting before starting", app.name);
+                logged = true;
+            }
+            if self.shutting_down.load(Ordering::SeqCst) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+
     pub fn take_current_process(&self, rt: &Arc<AppRuntime>) -> Option<Arc<ProcessCtl>> {
         rt.inner.write().unwrap_or_else(|e| e.into_inner()).process.take()
     }
@@ -831,6 +920,7 @@ impl AppManager {
         if prev_state.is_ready() && has_process {
             return Ok(());
         }
+        self.wait_for_old_game_process(state, app).await;
         let reason = match trigger {
             StartTrigger::Wake => "cold start: request waiting",
             StartTrigger::Manual => "start requested",
@@ -894,7 +984,7 @@ impl AppManager {
                     }
                     inner.status.pid = None;
                 }
-                self.stop_ctl(rt, ctl, app.grace_secs).await;
+                self.stop_ctl_for_app(rt, ctl, app.grace_secs, app).await;
                 rt.metrics.clear_process();
                 rt.process_sampler.lock().unwrap_or_else(|e| e.into_inner()).reset();
                 Err(e)
@@ -1133,7 +1223,7 @@ impl AppManager {
         }
         let ctl = self.take_current_process(&rt);
         if let Some(ctl) = ctl {
-            self.stop_ctl(&rt, ctl, app.grace_secs).await;
+            self.stop_ctl_for_app(&rt, ctl, app.grace_secs, &app).await;
         }
         rt.metrics.clear_process();
         rt.process_sampler.lock().unwrap_or_else(|e| e.into_inner()).reset();
@@ -1153,7 +1243,7 @@ impl AppManager {
         Self::clear_crash_state(&rt);
         let ctl = self.take_current_process(&rt);
         if let Some(ctl) = ctl {
-            self.stop_ctl(&rt, ctl, app.grace_secs).await;
+            self.stop_ctl_for_app(&rt, ctl, app.grace_secs, &app).await;
         }
         rt.metrics.clear_process();
         rt.process_sampler.lock().unwrap_or_else(|e| e.into_inner()).reset();
@@ -1198,7 +1288,7 @@ impl AppManager {
         }
         let ctl = self.take_current_process(&rt);
         if let Some(ctl) = ctl {
-            self.stop_ctl(&rt, ctl, app.grace_secs).await;
+            self.stop_ctl_for_app(&rt, ctl, app.grace_secs, &app).await;
         }
         rt.metrics.clear_process();
         Self::clear_status_for_stop(&rt);
@@ -1249,7 +1339,7 @@ impl AppManager {
                 }
                 let ctl = self.take_current_process(&rt);
                 if let Some(ctl) = ctl {
-                    self.stop_ctl(&rt, ctl, old.grace_secs).await;
+                    self.stop_ctl_for_app(&rt, ctl, old.grace_secs, old).await;
                 }
                 rt.metrics.clear_process();
                 Self::clear_status_for_stop(&rt);
@@ -1354,15 +1444,16 @@ impl AppManager {
             inner.crash_loop = true;
         }
         let ctl = self.take_current_process(&rt);
-        let grace = self
-            .state
-            .upgrade()
-            .and_then(|s| s.db.get_app(app_id).ok().flatten())
-            .map(|a| a.grace_secs)
-            .unwrap_or(5);
+        let del_app = self.state.upgrade().and_then(|s| s.db.get_app(app_id).ok().flatten());
+        let grace = del_app.as_ref().map(|a| a.grace_secs).unwrap_or(5);
         if let Some(ctl) = ctl {
-            // Use a short grace so deleting an app does not hang the request for long.
-            self.stop_ctl(&rt, ctl, grace.min(5)).await;
+            if let Some(app) = del_app.as_ref().filter(|a| a.kind == "game") {
+                self.stop_ctl_graceful_only(&rt, ctl).await;
+                let _ = app;
+            } else {
+                // Use a short grace so deleting a normal app does not hang the request for long.
+                self.stop_ctl(&rt, ctl, grace.min(5)).await;
+            }
         }
         if let Some(handle) = rt.proxy.lock().await.take() {
             handle.shutdown().await;
@@ -1625,7 +1716,7 @@ impl AppManager {
                 if let Some(ctl) = ctl {
                     tracing::info!("[{}] idle for {}s; putting to sleep", app.name, (now - last_activity) / 1000);
                     rt.metrics.record_sleep();
-                    self.stop_ctl(&rt, ctl, app.grace_secs).await;
+                    self.stop_ctl_for_app(&rt, ctl, app.grace_secs, &app).await;
                     rt.metrics.clear_process();
                     rt.process_sampler.lock().unwrap_or_else(|e| e.into_inner()).reset();
                     Self::clear_status_for_stop(&rt);
@@ -1736,7 +1827,11 @@ impl AppManager {
             let grace = app.as_ref().map(|a| a.grace_secs).unwrap_or(5).min(5);
             let ctl = self.take_current_process(&rt);
             if let Some(ctl) = ctl {
-                self.stop_ctl(&rt, ctl, grace).await;
+                if app.as_ref().map(|a| a.kind == "game").unwrap_or(false) {
+                    self.stop_ctl_graceful_only(&rt, ctl).await;
+                } else {
+                    self.stop_ctl(&rt, ctl, grace).await;
+                }
             }
         }
         for rt in self.all_runtimes() {

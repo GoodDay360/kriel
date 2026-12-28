@@ -37,7 +37,7 @@ pub struct AppState {
 impl AppState {
     pub fn new(config: Config) -> Result<Arc<Self>, String> {
         let base = &config.data_dir;
-        for sub in ["", "releases", "app-data", "uploads", "logs", "logs/apps"] {
+        for sub in ["", "releases", "app-data", "uploads", "logs", "logs/apps", "run"] {
             let p = if sub.is_empty() { base.clone() } else { base.join(sub) };
             std::fs::create_dir_all(&p).map_err(|e| format!("cannot create data folder {}: {e}", p.display()))?;
         }

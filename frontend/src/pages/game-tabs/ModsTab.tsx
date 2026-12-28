@@ -106,8 +106,7 @@ export function GameModsTab(props: { game: GameServerDetail }): any {
     setUploadingMod(true);
     try {
       const info = await uploadGameMod(props.game.id, file);
-      toast.success(`${info.title} uploaded`, "Restart the server to load the mod.");
-      invalidate();
+      afterModChange(`${info.title} uploaded`, "Restart the server to load the mod.");
     } catch (err) {
       toastError(err, "Could not upload mod");
     } finally {
@@ -119,14 +118,19 @@ export function GameModsTab(props: { game: GameServerDetail }): any {
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: ["game-mods", props.game.id] });
     void qc.invalidateQueries({ queryKey: ["game", props.game.id] });
+    void qc.invalidateQueries({ queryKey: ["games"] });
+  };
+
+  const afterModChange = (successTitle: string, detail?: string) => {
+    invalidate();
+    toast.success(successTitle, detail ?? "Restart the server to load the changes.");
   };
 
   const installMut = createMutation(() => ({
     mutationFn: (projectId: string) => installGameMod(props.game.id, projectId),
     onMutate: (projectId) => setInstallingId(projectId),
     onSuccess: (info) => {
-      toast.success(`${info.title} installed`, `${info.filename} · ${info.version_number}`);
-      invalidate();
+      afterModChange(`${info.title} installed`, `${info.filename} · ${info.version_number}. Restart the server to load it.`);
     },
     onError: (err, projectId) => toastError(err, `Could not install mod ${projectId}`),
     onSettled: () => setInstallingId(null),
@@ -139,12 +143,13 @@ export function GameModsTab(props: { game: GameServerDetail }): any {
       const res = await updateGameMods(props.game.id, [projectId]);
       if (res.failed.length > 0) {
         toastError(new Error(res.failed[0].message), `Could not update ${title}`);
+        invalidate();
       } else if (res.updated.length > 0) {
-        toast.success(`${title} updated`, "Restart the server to load the new mod version.");
+        afterModChange(`${title} updated`, "Restart the server to load the new mod version.");
       } else {
         toast.info(`${title} is already up to date`);
+        invalidate();
       }
-      invalidate();
     } catch (err) {
       toastError(err, `Could not update ${title}`);
     } finally {
@@ -159,11 +164,11 @@ export function GameModsTab(props: { game: GameServerDetail }): any {
         toast.error("Some mods failed to update", res.failed.map((f) => `${f.project_id}: ${f.message}`).join("; "));
       }
       if (res.updated.length > 0) {
-        toast.success(`Updated ${res.updated.length} mod${res.updated.length === 1 ? "" : "s"}`, "Restart the server to load the updated mods.");
-      } else if (res.failed.length === 0) {
-        toast.info("All installed mods are up to date");
+        afterModChange(`Updated ${res.updated.length} mod${res.updated.length === 1 ? "" : "s"}`, "Restart the server to load the updated mods.");
+      } else {
+        if (res.failed.length === 0) toast.info("All installed mods are up to date");
+        invalidate();
       }
-      invalidate();
     },
     onError: (err) => toastError(err, "Could not update mods"),
   }));
@@ -171,8 +176,7 @@ export function GameModsTab(props: { game: GameServerDetail }): any {
   const deleteMut = createMutation(() => ({
     mutationFn: (m: { projectId: string; title: string }) => deleteGameMod(props.game.id, m.projectId),
     onSuccess: (_v, m) => {
-      toast.success(`${m.title} removed`, "Restart the server to unload the mod.");
-      invalidate();
+      afterModChange(`${m.title} removed`, "Restart the server to unload the mod.");
     },
     onError: (err) => toastError(err, "Could not remove mod"),
   }));
@@ -298,7 +302,7 @@ export function GameModsTab(props: { game: GameServerDetail }): any {
             )}
           </For>
           <div class="hint text-[11.5px]">
-            Mod updates replace the jar in <code class="mono">mods/</code>. Restart the server to load them. Kriel also checks enabled mods automatically every 30 minutes while the server is installed.
+            Mod changes replace files in <code class="mono">mods/</code>. Restart the server to load them. Kriel also checks enabled mods every 30 minutes while the server is installed.
           </div>
         </div>
       </Card>
