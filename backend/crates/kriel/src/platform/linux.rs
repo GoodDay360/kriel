@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::models::{Features, HostPoint, Limits, now_ms};
+use crate::models::{DiskUsage, Features, HostPoint, Limits, now_ms};
 
 use super::unix;
 
@@ -157,6 +157,8 @@ pub struct HostMetricsSource {
     /// external or network mount can never freeze API/SSE requests; the last known values
     /// (or the startup values) are reported until the mount responds again.
     disk: Arc<Mutex<(u64, u64)>>,
+    /// All real mounted filesystems, sampled on the same background thread.
+    disks: Arc<Mutex<Vec<DiskUsage>>>,
 }
 
 fn read_cpu_times() -> Option<(u64, u64)> {
@@ -228,7 +230,10 @@ impl HostMetricsSource {
     pub fn new(data_dir: &Path) -> Self {
         let initial = unix::disk_usage(data_dir);
         let disk = Arc::new(Mutex::new(initial));
+        let disks_initial = super::list_disks(Some(data_dir));
+        let disks = Arc::new(Mutex::new(disks_initial));
         let disk_thread = disk.clone();
+        let disks_thread = disks.clone();
         let dir = data_dir.to_path_buf();
         let _ = std::thread::Builder::new().name("kriel-disk-stats".into()).spawn(move || loop {
             std::thread::sleep(Duration::from_secs(2));
@@ -236,8 +241,16 @@ impl HostMetricsSource {
             if let Ok(mut slot) = disk_thread.lock() {
                 *slot = usage;
             }
+            let all = super::list_disks(Some(&dir));
+            if let Ok(mut slot) = disks_thread.lock() {
+                *slot = all;
+            }
         });
-        HostMetricsSource { inner: Mutex::new(HostSampler::default()), disk }
+        HostMetricsSource { inner: Mutex::new(HostSampler::default()), disk, disks }
+    }
+
+    pub fn disks(&self) -> Vec<DiskUsage> {
+        self.disks.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn sample(&self, _data_dir: &Path) -> HostPoint {

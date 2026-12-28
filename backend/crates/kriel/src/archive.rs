@@ -231,13 +231,15 @@ fn strip_dot_slash(name: &str) -> &str {
 
 /// Extract `archive_path` into `dest` (which must be empty or not exist yet).
 pub fn extract_archive(archive_path: &Path, dest: &Path, format: ArchiveFormat, limits: ExtractLimits) -> Result<Vec<ExtractedEntry>, String> {
+    let existed = dest.exists();
     fs::create_dir_all(dest).map_err(|e| format!("cannot create extraction folder: {e}"))?;
     let result = match format {
         ArchiveFormat::Zip => extract_zip(archive_path, dest, limits),
         ArchiveFormat::TarGz => extract_tar_gz(archive_path, dest, limits),
         ArchiveFormat::TarXz => extract_tar_xz(archive_path, dest, limits),
     };
-    if result.is_err() {
+    if result.is_err() && !existed {
+        // Only remove a folder this call created; never wipe a pre-existing target on failure.
         let _ = fs::remove_dir_all(dest);
     }
     result

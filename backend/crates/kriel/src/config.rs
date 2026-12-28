@@ -32,7 +32,7 @@ pub const ENV_VARS: &[EnvVarDesc] = &[
     EnvVarDesc { key: "KRIEL_SECRET_KEY", description: "Master key encrypting secret app env vars at rest. Empty on first run generates and stores one.", secret: true },
     EnvVarDesc { key: "KRIEL_PUBLIC_PORT_RANGE", description: "Public app port range (inclusive), e.g. 4000-4099. Open this range in the firewall once.", secret: false },
     EnvVarDesc { key: "KRIEL_INTERNAL_PORT_RANGE", description: "Internal 127.0.0.1 app port range; must not overlap the public range.", secret: false },
-    EnvVarDesc { key: "KRIEL_ALLOWED_ROOTS", description: "Comma-separated folders the server-side file browser may open. Empty = default roots.", secret: false },
+    EnvVarDesc { key: "KRIEL_ALLOWED_ROOTS", description: "Comma-separated folders the file browser may open and the allowed roots for Game Service server folders (<root>/<server-name>/). Empty = defaults (data dir, /opt, /srv, /usr/local/bin; game servers under KRIEL_DATA_DIR/game-servers).", secret: false },
     EnvVarDesc { key: "KRIEL_CORS_ORIGINS", description: "Comma-separated exact frontend origins for separate frontend/backend mode. No wildcards.", secret: false },
     EnvVarDesc { key: "KRIEL_SERVE_FRONTEND", description: "Serve the frontend embedded in the binary. Set false when hosting frontend/dist separately.", secret: false },
     EnvVarDesc { key: "KRIEL_COOKIE_SECURE", description: "Session cookie Secure flag. Empty = automatic (true when KRIEL_CORS_ORIGINS is set).", secret: false },
@@ -86,6 +86,7 @@ pub struct Config {
     pub public_port_range: (u16, u16),
     pub internal_port_range: (u16, u16),
     pub allowed_roots: Vec<PathBuf>,
+    pub allowed_roots_explicit: bool,
     pub cors_origins: Vec<String>,
     pub serve_frontend: bool,
     pub cookie_secure: bool,
@@ -224,16 +225,16 @@ impl Config {
             )));
         }
 
-        let allowed_roots = match get("KRIEL_ALLOWED_ROOTS") {
+        let (allowed_roots, allowed_roots_explicit) = match get("KRIEL_ALLOWED_ROOTS") {
             Some(s) => {
                 let v: Vec<PathBuf> = s.split(',').map(|p| p.trim()).filter(|p| !p.is_empty()).map(PathBuf::from).collect();
                 if v.is_empty() {
-                    default_allowed_roots(&data_dir)
+                    (default_allowed_roots(&data_dir), false)
                 } else {
-                    v
+                    (v, true)
                 }
             }
-            None => default_allowed_roots(&data_dir),
+            None => (default_allowed_roots(&data_dir), false),
         };
 
         let cors_origins = match get("KRIEL_CORS_ORIGINS") {
@@ -319,6 +320,7 @@ impl Config {
             public_port_range,
             internal_port_range,
             allowed_roots,
+            allowed_roots_explicit,
             cors_origins,
             serve_frontend,
             cookie_secure,

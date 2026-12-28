@@ -178,6 +178,16 @@ pre,
 /* ------------------------------------------------------------------ */
 /* Buttons                                                             */
 /* ------------------------------------------------------------------ */
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]),
+[data-ripple="host"] {
+  cursor: pointer;
+}
+button:disabled,
+[role="button"][aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;

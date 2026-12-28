@@ -10,7 +10,7 @@ export type AppState =
   | "unhealthy"
   | "crashed";
 
-export type ProxyMode = "tcp" | "http";
+export type ProxyMode = "tcp" | "http" | "ws" | "udp";
 export type HealthType = "none" | "tcp" | "http";
 export type RestartPolicy = "never" | "on-failure" | "always";
 export type DesiredState = "running" | "stopped";
@@ -324,11 +324,18 @@ export interface HostMetricsResponse {
   host: HostPoint[];
 }
 
+export interface DiskUsage {
+  mount: string;
+  used_bytes: number;
+  total_bytes: number;
+}
+
 export type HostLive = Omit<HostPoint, "ts" | "resolution"> & {
   ts: number;
   uptime_secs: number;
   app_count: number;
   running_count: number;
+  disks?: DiskUsage[];
 };
 
 export interface SnapshotEvent {
@@ -390,3 +397,178 @@ export interface CheckExecutableResponse extends ExecutableInfo {
   path: string;
 }
 
+
+
+// ---------------- Game services ----------------
+
+export type GameInstallState = "installing" | "ready" | "failed" | "pending";
+
+export interface GameTypeInfo {
+  id: string;
+  name: string;
+  description: string;
+  loader: string;
+  available: boolean;
+}
+
+export interface GameMeta {
+  games: GameTypeInfo[];
+  roots: string[];
+  default_root: string | null;
+  backup_roots: string[];
+  default_backup_root: string | null;
+  platform: string;
+  arch: string;
+  java_provider: string;
+  java_note: string;
+}
+
+export interface McVersionInfo {
+  version: string;
+  stable: boolean;
+  java_major: number;
+  loader_version: string;
+}
+
+export interface McVersionsResponse {
+  versions: McVersionInfo[];
+  recommended: string | null;
+}
+
+export interface GameServerSummary {
+  id: string;
+  name: string;
+  game: string;
+  mc_version: string;
+  loader: string;
+  loader_version: string | null;
+  java_major: number | null;
+  java_path: string | null;
+  server_dir: string;
+  install_state: GameInstallState;
+  install_error: string | null;
+  memory_mb: number;
+  xms_mb: number;
+  custom_args: string;
+  public_port: number;
+  internal_port: number;
+  desired_state: DesiredState;
+  runtime: RuntimeStatus;
+  memory_bytes: number;
+  cpu_pct: number;
+  mods_count: number;
+  backup_enabled: boolean;
+  backup_interval_hours: number;
+  backup_count: number;
+  backup_root: string | null;
+  last_backup_at: number | null;
+  last_backup_error: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface GameServerDetail extends GameServerSummary {
+  install_log: string;
+  motd: string;
+  accept_eula: boolean;
+  data_dir_env: string;
+  app: AppDetail;
+}
+
+export interface GameCreate {
+  game?: string;
+  name: string;
+  root?: string | null;
+  mc_version: string;
+  memory_mb?: number;
+  public_port?: number;
+  accept_eula: boolean;
+  motd?: string;
+}
+
+export interface GameUpdate {
+  memory_mb?: number;
+  xms_mb?: number;
+  custom_args?: string;
+  motd?: string;
+  backup_enabled?: boolean;
+  backup_interval_hours?: number;
+  backup_count?: number;
+  backup_root?: string;
+}
+
+export interface GameBackupFile {
+  filename: string;
+  size: number;
+  created_at: number;
+}
+
+export interface GameBackupsResponse {
+  dir: string;
+  files: GameBackupFile[];
+  last_backup_at: number | null;
+  last_backup_error: string | null;
+}
+
+export interface GameModInfo {
+  project_id: string;
+  slug: string;
+  title: string;
+  version_id: string;
+  version_number: string;
+  filename: string;
+  icon_url: string | null;
+  auto_update: boolean;
+  installed_at: number;
+  updated_at: number;
+  update_available: string | null;
+}
+
+export interface ModrinthSearchResult {
+  project_id: string;
+  slug: string;
+  title: string;
+  description: string;
+  icon_url: string | null;
+  downloads: number;
+  author: string;
+}
+
+export interface ModSearchResponse {
+  query: string;
+  results: ModrinthSearchResult[];
+}
+
+export interface ModsUpdateResponse {
+  updated: string[];
+  failed: { project_id: string; message: string }[];
+  mods: GameModInfo[];
+}
+
+export interface GameFileEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+  modified: number | null;
+  editable: boolean;
+}
+
+export interface GameFileListing {
+  path: string;
+  parent: string | null;
+  server_dir: string;
+  entries: GameFileEntry[];
+}
+
+export interface GameFileRead {
+  path: string;
+  content: string;
+  size: number;
+  truncated: boolean;
+}
+
+export interface GameFileActionResponse {
+  path: string;
+  message: string;
+}

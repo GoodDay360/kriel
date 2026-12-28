@@ -293,6 +293,7 @@ pub fn build_create_record(state: &ServerState, input: AppCreate) -> Result<Buil
     let now = now_ms();
     let record = AppRecord {
         id,
+        kind: "app".into(),
         name,
         public_port,
         internal_port,
@@ -333,8 +334,14 @@ fn insert_env(state: &ServerState, app_id: &str, env: &[(String, String, bool)])
 /// Core app creation used by the API and the systemd importer: validates, stores, binds the proxy
 /// and creates the runtime. Rolls back everything if the public port cannot be bound.
 pub async fn create_app_core(state: &Arc<ServerState>, input: AppCreate, actor: &str) -> Result<AppRecord, ApiError> {
+    create_app_core_kind(state, input, actor, "app").await
+}
+
+/// Same as `create_app_core` but records the service kind ("app" or "game").
+pub async fn create_app_core_kind(state: &Arc<ServerState>, input: AppCreate, actor: &str, kind: &str) -> Result<AppRecord, ApiError> {
     let built = build_create_record(state, input)?;
-    let record = built.record.clone();
+    let mut record = built.record.clone();
+    record.kind = kind.to_string();
     state.db.insert_app(&record)?;
     if let Err(e) = insert_env(state, &record.id, &built.env) {
         let _ = state.db.delete_app(&record.id);
@@ -372,6 +379,14 @@ pub async fn rollback_created_app(state: &Arc<ServerState>, app: &AppRecord) {
     }
 }
 
+fn ensure_plain_app(state: &ServerState, app_id: &str) -> Result<AppRecord, ApiError> {
+    let app = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("app not found"))?;
+    if app.kind != "app" {
+        return Err(ApiError::validation("this is a game service; manage it from the Game Service endpoints (/api/games)"));
+    }
+    Ok(app)
+}
+
 fn detail_for(state: &ServerState, app_id: &str) -> Result<AppDetail, ApiError> {
     let app = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("app not found"))?;
     Ok(state.manager.app_detail(state, &app))
@@ -381,7 +396,7 @@ fn detail_for(state: &ServerState, app_id: &str) -> Result<AppDetail, ApiError> 
 
 #[utoipa::path(get, path = "/api/apps", responses((status = 200, body = Vec<AppSummary>)), security(("session" = []), ("bearer" = [])))]
 pub async fn list_apps(State(state): State<Arc<ServerState>>, _auth: AuthCtx) -> Result<Json<Vec<AppSummary>>, ApiError> {
-    let apps = state.db.list_apps()?;
+    let apps = state.db.list_apps_kind("app")?;
     Ok(Json(apps.iter().map(|a| state.manager.app_summary(&state, a)).collect()))
 }
 
@@ -515,7 +530,7 @@ fn validate_update(state: &ServerState, old: &AppRecord, upd: &AppUpdate) -> Res
 #[utoipa::path(patch, path = "/api/apps/{id}", params(("id" = String, Path, description = "app id")), request_body = AppUpdate, responses((status = 200, body = AppDetail)), security(("session" = [])))]
 pub async fn update_app(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx, ApiJson(upd): ApiJson<AppUpdate>) -> Result<Json<AppDetail>, ApiError> {
     require_admin(&auth)?;
-    let old = state.db.get_app(&id)?.ok_or_else(|| ApiError::not_found("app not found"))?;
+    let old = ensure_plain_app(&state, &id)?;
     let new = validate_update(&state, &old, &upd)?;
     let process_changed = old.internal_port != new.internal_port
         || old.env_port_var != new.env_port_var
@@ -534,7 +549,7 @@ pub async fn update_app(State(state): State<Arc<ServerState>>, Path(id): Path<St
 #[utoipa::path(delete, path = "/api/apps/{id}", params(("id" = String, Path, description = "app id")), responses((status = 200, body = Object)), security(("session" = [])))]
 pub async fn delete_app(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx) -> Result<Json<serde_json::Value>, ApiError> {
     require_admin(&auth)?;
-    let app = state.db.get_app(&id)?.ok_or_else(|| ApiError::not_found("app not found"))?;
+    let app = ensure_plain_app(&state, &id)?;
     state.manager.remove_app_runtime(&id).await;
     state.db.delete_app(&id)?;
     let releases = state.releases_dir().join(&id);
@@ -551,7 +566,7 @@ pub async fn delete_app(State(state): State<Arc<ServerState>>, Path(id): Path<St
 
 async fn lifecycle(state: Arc<ServerState>, auth: AuthCtx, id: String, action: &str) -> Result<Json<AppDetail>, ApiError> {
     require_admin(&auth)?;
-    let app = state.db.get_app(&id)?.ok_or_else(|| ApiError::not_found("app not found"))?;
+    let app = ensure_plain_app(&state, &id)?;
     match action {
         "start" => state.manager.start_app(&id).await?,
         "stop" => state.manager.stop_app(&id).await?,

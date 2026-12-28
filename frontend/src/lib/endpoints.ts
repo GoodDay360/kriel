@@ -15,11 +15,24 @@ import type {
   EnvItemInput,
   EnvVar,
   FsListing,
+  GameBackupsResponse,
+  GameCreate,
+  GameFileActionResponse,
+  GameFileListing,
+  GameFileRead,
+  GameMeta,
+  GameModInfo,
+  GameServerDetail,
+  GameServerSummary,
+  GameUpdate,
   Health,
   HostMetricsResponse,
   LogLine,
+  McVersionsResponse,
   Meta,
   MetricRange,
+  ModSearchResponse,
+  ModsUpdateResponse,
   Release,
   SettingsEnv,
   StateEvent,
@@ -119,3 +132,74 @@ export const listFs = (path?: string) =>
   api.get<FsListing>(`/api/fs/list${path ? `?path=${encodeURIComponent(path)}` : ""}`);
 export const checkExecutable = (path: string) =>
   api.post<CheckExecutableResponse>("/api/fs/check-executable", { path });
+
+
+// ---- Game services ----
+export const getGameMeta = () => api.get<GameMeta>("/api/games/meta");
+export const getMcVersions = () => api.get<McVersionsResponse>("/api/games/minecraft/versions");
+export const getGames = () => api.get<GameServerSummary[]>("/api/games");
+export const getGame = (id: string) => api.get<GameServerDetail>(`/api/games/${encodeURIComponent(id)}`);
+export const createGame = (body: GameCreate) => api.post<GameServerDetail>("/api/games", body);
+export const updateGame = (id: string, body: GameUpdate) => api.patch<GameServerDetail>(`/api/games/${encodeURIComponent(id)}`, body);
+export const deleteGame = (id: string) => api.del<Record<string, never>>(`/api/games/${encodeURIComponent(id)}`);
+export const startGame = (id: string) => api.post<GameServerDetail>(`/api/games/${encodeURIComponent(id)}/start`, {});
+export const stopGame = (id: string) => api.post<GameServerDetail>(`/api/games/${encodeURIComponent(id)}/stop`, {});
+export const restartGame = (id: string) => api.post<GameServerDetail>(`/api/games/${encodeURIComponent(id)}/restart`, {});
+export const sendGameConsole = (id: string, command: string) =>
+  api.post<Record<string, never>>(`/api/games/${encodeURIComponent(id)}/console`, { command });
+
+export const getGameMods = (id: string, check = false) =>
+  api.get<GameModInfo[]>(`/api/games/${encodeURIComponent(id)}/mods${check ? "?check=1" : ""}`);
+export const searchGameMods = (id: string, q: string, limit = 20, includeAll = false) =>
+  api.get<ModSearchResponse>(
+    `/api/games/${encodeURIComponent(id)}/mods/search?q=${encodeURIComponent(q)}&limit=${limit}${includeAll ? "&all=1" : ""}`,
+  );
+export const installGameMod = (id: string, project_id: string) =>
+  api.post<GameModInfo>(`/api/games/${encodeURIComponent(id)}/mods`, { project_id });
+export const uploadGameMod = (id: string, file: File) =>
+  api.post<GameModInfo>(
+    `/api/games/${encodeURIComponent(id)}/mods/upload?name=${encodeURIComponent(file.name)}`,
+    file,
+  );
+export const updateGameMods = (id: string, project_ids?: string[]) =>
+  api.post<ModsUpdateResponse>(`/api/games/${encodeURIComponent(id)}/mods/update`, project_ids ? { project_ids } : {});
+export const deleteGameMod = (id: string, project_id: string) =>
+  api.del<Record<string, never>>(`/api/games/${encodeURIComponent(id)}/mods/${encodeURIComponent(project_id)}`);
+export const patchGameMod = (id: string, project_id: string, auto_update: boolean) =>
+  api.patch<GameModInfo>(`/api/games/${encodeURIComponent(id)}/mods/${encodeURIComponent(project_id)}`, { auto_update });
+
+export const listGameFiles = (id: string, path = "") =>
+  api.get<GameFileListing>(`/api/games/${encodeURIComponent(id)}/files?path=${encodeURIComponent(path)}`);
+export const readGameFile = (id: string, path: string) =>
+  api.get<GameFileRead>(`/api/games/${encodeURIComponent(id)}/files/read?path=${encodeURIComponent(path)}`);
+export const writeGameFile = (id: string, path: string, content: string) =>
+  api.put<GameFileActionResponse>(`/api/games/${encodeURIComponent(id)}/files/write`, { path, content });
+export const makeGameDir = (id: string, path: string) =>
+  api.post<GameFileActionResponse>(`/api/games/${encodeURIComponent(id)}/files/mkdir`, { path });
+export const renameGameFile = (id: string, from: string, to: string) =>
+  api.post<GameFileActionResponse>(`/api/games/${encodeURIComponent(id)}/files/rename`, { from, to });
+export const removeGameFile = (id: string, path: string) =>
+  api.del<GameFileActionResponse>(`/api/games/${encodeURIComponent(id)}/files?path=${encodeURIComponent(path)}`);
+export const extractGameFile = (id: string, path: string, target?: string) =>
+  api.post<GameFileActionResponse>(`/api/games/${encodeURIComponent(id)}/files/extract`, { path, target: target ?? null });
+export const uploadGameFile = (id: string, dir: string, file: File) =>
+  api.post<GameFileActionResponse>(
+    `/api/games/${encodeURIComponent(id)}/files/upload?path=${encodeURIComponent(dir)}&filename=${encodeURIComponent(file.name)}`,
+    file,
+  );
+export const gameFileDownloadPath = (id: string, path: string) =>
+  `/api/games/${encodeURIComponent(id)}/files/download?path=${encodeURIComponent(path)}`;
+export const uploadGameWorld = (id: string, file: File, name = "world") =>
+  api.post<GameFileActionResponse>(
+    `/api/games/${encodeURIComponent(id)}/world?name=${encodeURIComponent(name)}`,
+    file,
+  );
+
+
+// ---- Game backups ----
+export const getGameBackups = (id: string) =>
+  api.get<GameBackupsResponse>(`/api/games/${encodeURIComponent(id)}/backups`);
+export const runGameBackup = (id: string) =>
+  api.post<GameBackupsResponse>(`/api/games/${encodeURIComponent(id)}/backups`, {});
+export const deleteGameBackup = (id: string, filename: string) =>
+  api.del<Record<string, never>>(`/api/games/${encodeURIComponent(id)}/backups/${encodeURIComponent(filename)}`);

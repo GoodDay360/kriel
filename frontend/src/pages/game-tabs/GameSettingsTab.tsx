@@ -1,0 +1,214 @@
+import { createSignal } from "solid-js";
+import { createMutation, useQueryClient } from "@tanstack/solid-query";
+import { deleteGame, updateGame } from "../../lib/endpoints";
+import type { GameServerDetail } from "../../lib/types";
+import { confirmDialog } from "../../lib/confirm";
+import { navigate } from "../../lib/location";
+import { toast, toastError } from "../../lib/toast";
+import { formatDateTime } from "../../lib/format";
+import { Button, Card, Field } from "../../components/ui";
+import { Icon } from "../../components/icons";
+
+export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () => void }): any {
+  const qc = useQueryClient();
+  const [memory, setMemory] = createSignal(String(props.game.memory_mb));
+  const [xms, setXms] = createSignal(String(props.game.xms_mb));
+  const [customArgs, setCustomArgs] = createSignal(props.game.custom_args);
+  const [motd, setMotd] = createSignal(props.game.motd);
+  const [error, setError] = createSignal<string | null>(null);
+  const [xmsError, setXmsError] = createSignal<string | null>(null);
+  const [argsError, setArgsError] = createSignal<string | null>(null);
+
+  const saveMut = createMutation(() => ({
+    mutationFn: () =>
+      updateGame(props.game.id, {
+        memory_mb: Number(memory()),
+        xms_mb: Number(xms()),
+        custom_args: customArgs().trim(),
+        motd: motd().trim() || "A Minecraft Server",
+      }),
+    onSuccess: (detail) => {
+      qc.setQueryData(["game", props.game.id], detail);
+      void qc.invalidateQueries({ queryKey: ["games"] });
+      toast.success("Settings saved", "Restart the server to apply memory or JVM argument changes.");
+      props.onChanged();
+    },
+    onError: (err) => toastError(err, "Could not save settings"),
+  }));
+
+  const deleteMut = createMutation(() => ({
+    mutationFn: () => deleteGame(props.game.id),
+    onSuccess: () => {
+      toast.success(`${props.game.name} deleted`);
+      void qc.invalidateQueries({ queryKey: ["games"] });
+      navigate("/");
+    },
+    onError: (err) => toastError(err, "Could not delete server"),
+  }));
+
+  const validate = () => {
+    let ok = true;
+    const m = Number(memory());
+    const x = Number(xms());
+    if (!Number.isInteger(m) || m < 256 || m > 262144) {
+      setError("Memory (Xmx) must be between 256 and 262144 MB.");
+      ok = false;
+    } else {
+      setError(null);
+    }
+    if (!Number.isInteger(x) || x < 64 || x > 262144) {
+      setXmsError("Initial memory (Xms) must be between 64 and 262144 MB.");
+      ok = false;
+    } else if (Number.isInteger(m) && x > m) {
+      setXmsError("Initial memory (Xms) cannot be larger than Memory (Xmx).");
+      ok = false;
+    } else {
+      setXmsError(null);
+    }
+    const args = customArgs();
+    if (args.length > 1024 || /[\r\n\0]/.test(args)) {
+      setArgsError("Custom args must be a single line of at most 1024 characters.");
+      ok = false;
+    } else {
+      setArgsError(null);
+    }
+    return ok;
+  };
+
+  const launchPreview = () => {
+    const m = Number(memory()) || 0;
+    const x = Number(xms()) || 0;
+    const extra = customArgs().trim();
+    return `-Xms${x}M -Xmx${m}M${extra ? ` ${extra}` : ""} -jar fabric-server-launch.jar nogui`;
+  };
+
+  const confirmDelete = async () => {
+    const ok = await confirmDialog({
+      title: `Delete ${props.game.name}?`,
+      description: `This stops the server and permanently deletes ${props.game.server_dir}, including all worlds, mods and configs. Type the server name to confirm.`,
+      confirmLabel: "Delete server",
+      danger: true,
+      requireText: props.game.name,
+    });
+    if (ok) deleteMut.mutate();
+  };
+
+  return (
+    <div class="flex flex-col gap-3">
+      <Card>
+        <div class="card-header">
+          <div class="card-title">
+            <Icon name="settings" size={15} /> Server settings
+          </div>
+        </div>
+        <div class="p-4 flex flex-col gap-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            <Field label="Memory (MB)" for="gs-memory" error={error()} hint="JVM max heap (-Xmx). A restart is required after changing this.">
+              <input
+                id="gs-memory"
+                class="input mono-input"
+                type="number"
+                min="256"
+                step="256"
+                value={memory()}
+                onInput={(e) => setMemory(e.currentTarget.value)}
+              />
+            </Field>
+            <Field label="Initial memory (MB)" for="gs-xms" error={xmsError()} hint="JVM initial heap (-Xms). Must not be larger than Memory (Xmx).">
+              <input
+                id="gs-xms"
+                class="input mono-input"
+                type="number"
+                min="64"
+                step="64"
+                value={xms()}
+                onInput={(e) => setXms(e.currentTarget.value)}
+              />
+            </Field>
+            <Field label="MOTD" for="gs-motd" hint="Updates server.properties motd= when saved.">
+              <input id="gs-motd" class="input" maxlength={120} value={motd()} onInput={(e) => setMotd(e.currentTarget.value)} />
+            </Field>
+            <Field
+              label="Custom JVM args"
+              for="gs-args"
+              error={argsError()}
+              hint="Extra options added before -jar (for example -XX:+UseG1GC -XX:MaxGCPauseMillis=200)."
+            >
+              <input
+                id="gs-args"
+                class="input mono-input"
+                placeholder="-XX:+UseG1GC -XX:MaxGCPauseMillis=200"
+                value={customArgs()}
+                onInput={(e) => setCustomArgs(e.currentTarget.value)}
+              />
+            </Field>
+          </div>
+          <div class="rounded-xl p-3" style={{ background: "var(--bg)", border: "1px solid var(--border)" }}>
+            <div class="section-label mb-1">Launch command preview</div>
+            <code class="mono text-[11.5px] break-all">{launchPreview()}</code>
+          </div>
+          <div class="flex justify-end">
+            <Button
+              variant="primary"
+              icon="check"
+              loading={saveMut.isPending}
+              onClick={() => {
+                if (validate()) saveMut.mutate();
+              }}
+            >
+              Save changes
+            </Button>
+          </div>
+        </div>
+      </Card>
+
+      <Card>
+        <div class="card-header">
+          <div class="card-title">
+            <Icon name="info" size={15} /> Server details
+          </div>
+        </div>
+        <div class="p-4">
+          <dl class="kv">
+            <dt>Game</dt>
+            <dd>Minecraft Java Edition {props.game.mc_version}</dd>
+            <dt>Loader</dt>
+            <dd>Fabric{props.game.loader_version ? ` ${props.game.loader_version}` : ""}</dd>
+            <dt>Java runtime</dt>
+            <dd class="mono text-[12px] break-all">
+              {props.game.java_major ? `Liberica JRE ${props.game.java_major}` : "not installed yet"}
+              {props.game.java_path ? ` · ${props.game.java_path}` : ""}
+            </dd>
+            <dt>Server directory</dt>
+            <dd class="mono text-[12px] break-all">{props.game.server_dir}</dd>
+            <dt>Ports</dt>
+            <dd class="mono">public {props.game.public_port} → internal {props.game.internal_port} (TCP)</dd>
+            <dt>Launch args</dt>
+            <dd class="mono text-[12px] break-all">{launchPreview()}</dd>
+            <dt>EULA</dt>
+            <dd>{props.game.accept_eula ? "Accepted on creation (eula.txt = true)" : "Not accepted"}</dd>
+            <dt>Created</dt>
+            <dd>{formatDateTime(props.game.created_at)}</dd>
+          </dl>
+        </div>
+      </Card>
+
+      <Card style={{ "border-color": "color-mix(in srgb, var(--ctp-red) 35%, var(--border))" }}>
+        <div class="card-header">
+          <div class="card-title" style={{ color: "var(--ctp-red)" }}>
+            <Icon name="alert" size={15} /> Danger zone
+          </div>
+        </div>
+        <div class="p-4 flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-0">
+            <div class="font-semibold text-[13px]">Delete this game server</div>
+            <div class="hint mt-0.5">Stops the server and removes its folder, worlds, jars, mods and database records.</div>
+          </div>
+          <Button variant="danger-solid" icon="trash" loading={deleteMut.isPending} disabled={deleteMut.isPending} onClick={() => void confirmDelete()}>
+            Delete server
+          </Button>
+        </div>
+      </Card>
+    </div>
+  );
+}

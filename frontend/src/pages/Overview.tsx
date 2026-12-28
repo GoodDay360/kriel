@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { createMutation, createQuery, useQueryClient } from "@tanstack/solid-query";
-import { getApps, getMetrics, restartApp, startApp, stopApp } from "../lib/endpoints";
-import type { AppSummary } from "../lib/types";
+import { getApps, getGames, getMetrics, restartApp, startApp, stopApp } from "../lib/endpoints";
+import type { AppSummary, GameServerSummary } from "../lib/types";
 import { errorMessage } from "../lib/api";
 import { confirmDialog } from "../lib/confirm";
 import { toast, toastError } from "../lib/toast";
@@ -37,6 +37,16 @@ function HostTiles(): any {
       setHistory((prev) => [...prev.slice(-23), h.cpu_pct]);
     }
   });
+
+  const disks = () => {
+    const h = host();
+    if (!h) return [];
+    if (h.disks && h.disks.length > 0) return h.disks;
+    if (h.disk_total_bytes > 0) {
+      return [{ mount: meta()?.data_dir ?? "Data disk", used_bytes: h.disk_used_bytes, total_bytes: h.disk_total_bytes }];
+    }
+    return [];
+  };
 
   const Tile = (props: { label: string; value: string; sub?: string; icon?: any; children?: any; tone?: string; title?: string }) => (
     <div class="metric-tile" title={props.title}>
@@ -80,19 +90,45 @@ function HostTiles(): any {
           />
         </div>
       </Tile>
-      <Tile
-        label="Data disk"
-        title={meta()?.data_dir ? `Filesystem containing KRIEL_DATA_DIR: ${meta()!.data_dir}` : undefined}
-        value={host() ? formatBytes(host()!.disk_used_bytes) : "—"}
-        sub={host() ? `of ${formatBytes(host()!.disk_total_bytes)}${meta()?.data_dir ? ` · ${meta()!.data_dir}` : ""}` : undefined}
-      >
-        <div class="progress-track mt-1.5">
-          <div
-            class="progress-fill"
-            style={{ width: `${host() && host()!.disk_total_bytes ? Math.min(100, (host()!.disk_used_bytes / host()!.disk_total_bytes) * 100) : 0}%` }}
-          />
+      <div class="metric-tile" title="All mounted filesystems">
+        <div class="flex items-center justify-between gap-2">
+          <span class="section-label">Mounted disks</span>
+          <span style={{ color: "var(--text-faint)" }}>
+            <Icon name="layers" size={14} />
+          </span>
         </div>
-      </Tile>
+        <Show
+          when={disks().length > 0}
+          fallback={<div class="hint text-[11.5px] mt-1">waiting for telemetry</div>}
+        >
+          <div class="mt-1 flex flex-col gap-2" style={{ "max-height": "190px", "overflow-y": "auto" }}>
+            <For each={disks()}>
+              {(d) => {
+                const pct = () => (d.total_bytes ? Math.min(100, (d.used_bytes / d.total_bytes) * 100) : 0);
+                return (
+                  <div>
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="mono text-[11.5px] truncate" title={d.mount}>{d.mount}</span>
+                      <span class="mono text-[11px] hint whitespace-nowrap">
+                        {formatBytes(d.used_bytes)} / {formatBytes(d.total_bytes)}
+                      </span>
+                    </div>
+                    <div class="progress-track mt-1">
+                      <div
+                        class="progress-fill"
+                        style={{
+                          width: `${pct()}%`,
+                          background: pct() >= 90 ? "var(--ctp-red)" : pct() >= 75 ? "var(--ctp-yellow)" : undefined,
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              }}
+            </For>
+          </div>
+        </Show>
+      </div>
       <Tile
         label="Apps"
         value={host() ? `${host()!.running_count}/${host()!.app_count}` : "—"}
@@ -219,7 +255,7 @@ function AppCard(props: { app: AppSummary }): any {
             {app().name}
           </Link>
           <div class="flex items-center gap-2 mt-0.5 text-[11.5px] mono" style={{ color: "var(--text-muted)" }}>
-            <span>{app().proxy_mode === "http" ? "HTTP" : "TCP"}</span>
+            <span>{app().proxy_mode.toUpperCase()}</span>
             <span style={{ color: "var(--text-faint)" }}>·</span>
             <span>:{app().public_port}</span>
             <span style={{ color: "var(--text-faint)" }}>→</span>
@@ -383,6 +419,85 @@ function LoadingGrid(): any {
   );
 }
 
+function GameCard(props: { game: GameServerSummary }): any {
+  const g = () => props.game;
+  const host = () => (typeof window !== "undefined" ? window.location.hostname : "localhost");
+  return (
+    <div
+      class="card app-card cursor-pointer"
+      data-ripple="host"
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest("button, a")) return;
+        navigate(`/games/${encodeURIComponent(g().id)}`);
+      }}
+    >
+      <div class="flex items-start justify-between gap-2">
+        <div class="min-w-0">
+          <Link
+            href={`/games/${encodeURIComponent(g().id)}`}
+            class="font-semibold text-[15px] tracking-tight block truncate"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {g().name}
+          </Link>
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 text-[11.5px] mono" style={{ color: "var(--text-muted)" }}>
+            <span>Minecraft {g().mc_version}</span>
+            <span style={{ color: "var(--text-faint)" }}>·</span>
+            <span>Fabric</span>
+            <span style={{ color: "var(--text-faint)" }}>·</span>
+            <span>:{g().public_port}</span>
+          </div>
+        </div>
+        <Show
+          when={g().install_state === "installing"}
+          fallback={
+            <Show when={g().install_state === "failed"} fallback={<StateChip state={g().runtime.state} />}>
+              <Badge tone="red">Install failed</Badge>
+            </Show>
+          }
+        >
+          <Badge tone="blue">
+            <span class="spinner" style={{ width: "11px", height: "11px" }} /> Installing
+          </Badge>
+        </Show>
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5 mt-3">
+        <Badge>Minecraft</Badge>
+        <Show when={g().java_major}>
+          <Badge>Java {g().java_major}</Badge>
+        </Show>
+        <Show when={g().mods_count > 0}>
+          <Badge tone="accent">{g().mods_count} mod{g().mods_count === 1 ? "" : "s"}</Badge>
+        </Show>
+        <Badge>{g().memory_mb} MB</Badge>
+      </div>
+      <div class="grid grid-cols-3 gap-2 pt-2 mt-1">
+        <div class="min-w-0">
+          <div class="section-label text-[10px]">memory</div>
+          <div class="mono text-[13px] font-semibold">{g().runtime.state === "stopped" ? "—" : formatBytes(g().memory_bytes)}</div>
+          <div class="text-[11px] hint mt-0.5 truncate">heap {g().memory_mb} MB</div>
+        </div>
+        <div class="min-w-0">
+          <div class="section-label text-[10px]">cpu</div>
+          <div class="mono text-[13px] font-semibold">{g().runtime.state === "stopped" ? "—" : formatPercent(g().cpu_pct)}</div>
+        </div>
+        <div class="min-w-0">
+          <div class="section-label text-[10px]">uptime</div>
+          <div class="mono text-[13px] font-semibold">
+            {g().runtime.uptime_secs != null ? formatDuration(g().runtime.uptime_secs) : "—"}
+          </div>
+        </div>
+      </div>
+      <div class="mt-2 flex flex-wrap items-center justify-between gap-2 pt-2.5" style={{ "border-top": "1px solid var(--border)" }}>
+        <span class="hint text-[11.5px] mono truncate" title={`${host()}:${g().public_port}`}>
+          {host()}:{g().public_port}
+        </span>
+        <span class="hint text-[11.5px]">{g().server_dir}</span>
+      </div>
+    </div>
+  );
+}
+
 export function OverviewPage(): any {
   const appsQuery = createQuery(() => ({
     queryKey: ["apps"],
@@ -391,12 +506,18 @@ export function OverviewPage(): any {
   }));
 
   const apps = () => appsQuery.data ?? [];
+  const gamesQuery = createQuery(() => ({
+    queryKey: ["games"],
+    queryFn: getGames,
+    refetchInterval: 15000,
+  }));
+  const games = () => gamesQuery.data ?? [];
 
   return (
     <div class="page">
       <PageHeader
         title="Overview"
-        subtitle="Live host telemetry and every app Kriel is hosting."
+        subtitle="Live host stats, plus the apps and game servers Kriel is running."
         actions={
           <div class="flex items-center gap-2">
             <span class="badge" title={streamConnected() ? "Receiving live updates" : "Reconnecting to live stream"}>
@@ -407,9 +528,9 @@ export function OverviewPage(): any {
               />
               {streamConnected() ? "Live" : "Reconnecting"}
             </span>
-            <Link href="/apps/new" class="btn btn-primary">
+            <Link href="/services/new" class="btn btn-primary">
               <Icon name="plus" size={15} />
-              New app
+              New service
             </Link>
           </div>
         }
@@ -417,6 +538,44 @@ export function OverviewPage(): any {
 
       <section aria-label="Host metrics" class="mb-6">
         <HostTiles />
+      </section>
+
+      <section aria-label="Game servers" class="mb-6">
+        <div class="flex items-center justify-between gap-3 mb-3">
+          <div class="flex items-center gap-2">
+            <h2 class="text-[16px] font-semibold tracking-tight">Game servers</h2>
+            <Show when={gamesQuery.data}>
+              <Badge>{games().length}</Badge>
+            </Show>
+          </div>
+          <Link href="/games/new" class="btn btn-ghost btn-sm">
+            <Icon name="plus" size={14} />
+            New game server
+          </Link>
+        </div>
+        <Show when={gamesQuery.isError}>
+          <ErrorBox message={errorMessage(gamesQuery.error)} onRetry={() => void gamesQuery.refetch()} />
+        </Show>
+        <Show when={gamesQuery.data && games().length === 0}>
+          <Card>
+            <EmptyState
+              icon="layers"
+              title="No game servers yet"
+              description="Pick a game and Kriel sets up the runtime, Java and mods, then gives you the console and file browser. Servers run as plain processes, no Docker."
+              action={
+                <Link href="/games/new" class="btn btn-primary">
+                  <Icon name="plus" size={15} />
+                  Add a game server
+                </Link>
+              }
+            />
+          </Card>
+        </Show>
+        <Show when={games().length > 0}>
+          <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+            <For each={games()}>{(g) => <GameCard game={g} />}</For>
+          </div>
+        </Show>
       </section>
 
       <section aria-label="Apps">
@@ -442,13 +601,13 @@ export function OverviewPage(): any {
           <Card>
             <EmptyState
               icon="rocket"
-              title="No apps yet"
-              description="Host a binary or archive, fetch an executable from a URL, or point Kriel at an existing executable. Each app gets a managed port, proxy, logs, metrics and auto-restart."
+              title="No app services yet"
+              description="Host a binary or archive, fetch an executable from a URL, or point Kriel at an existing executable. Each app gets a managed port, proxy (HTTP/WebSocket/TCP/UDP), logs, metrics and auto-restart."
               action={
                 <div class="flex flex-wrap justify-center gap-2">
-                  <Link href="/apps/new" class="btn btn-primary">
+                  <Link href="/services/new" class="btn btn-primary">
                     <Icon name="plus" size={15} />
-                    Create your first app
+                    Create your first service
                   </Link>
                 </div>
               }

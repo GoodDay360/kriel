@@ -110,7 +110,7 @@ export function NewAppPage(): any {
   const [nameEdited, setNameEdited] = createSignal(false);
   const [publicPort, setPublicPort] = createSignal(defaults()?.next_public_port ? String(defaults()!.next_public_port) : "");
   const [internalPort, setInternalPort] = createSignal("");
-  const [proxyMode, setProxyMode] = createSignal<"http" | "tcp">("http");
+  const [proxyMode, setProxyMode] = createSignal<"http" | "ws" | "tcp" | "udp">("http");
   const [argsTemplate, setArgsTemplate] = createSignal("");
   const [idleSleep, setIdleSleep] = createSignal(true);
   const [idleTimeout, setIdleTimeout] = createSignal(String(defaults()?.idle_timeout_secs ?? 600));
@@ -524,8 +524,8 @@ export function NewAppPage(): any {
             <Icon name="arrow-left" size={13} /> All apps
           </Link>
         }
-        title="New app"
-        subtitle="Host a binary, archive or existing executable behind Kriel's proxy with health checks, logs and metrics."
+        title="New App Service"
+        subtitle="Host a binary, archive or existing executable behind Kriel's HTTP, WebSocket, TCP or UDP proxy with health checks, logs and metrics."
       />
 
       <Steps step={step()} />
@@ -883,10 +883,24 @@ export function NewAppPage(): any {
                   }}
                 />
               </Field>
-              <Field label="Proxy mode" for="w-proxy" hint="HTTP handles web traffic; TCP forwards raw streams.">
-                <select id="w-proxy" class="select" value={proxyMode()} onChange={(e) => setProxyMode(e.currentTarget.value as "http" | "tcp")}>
-                  <option value="http">http</option>
+              <Field label="Proxy mode" for="w-proxy" hint="HTTP handles web traffic (including WebSocket upgrades), ws is an explicit WebSocket/HTTP mode, tcp forwards raw TCP streams, udp relays UDP packets.">
+                <select
+                  id="w-proxy"
+                  class="select"
+                  value={proxyMode()}
+                  onChange={(e) => {
+                    const next = e.currentTarget.value as "http" | "ws" | "tcp" | "udp";
+                    setProxyMode(next);
+                    if (next === "udp") {
+                      setHealthType("none");
+                      setIdleSleep(false);
+                    }
+                  }}
+                >
+                  <option value="http">http (HTTP + WebSocket)</option>
+                  <option value="ws">ws (WebSocket / HTTP upgrade)</option>
                   <option value="tcp">tcp</option>
+                  <option value="udp">udp</option>
                 </select>
               </Field>
               <Field

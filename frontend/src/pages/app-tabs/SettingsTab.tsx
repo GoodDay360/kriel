@@ -264,10 +264,12 @@ export function SettingsTab(props: { app: AppDetail; qc: QueryClient }): any {
                   onInput={(e) => set("website", e.currentTarget.value)}
                 />
               </Field>
-              <Field label="Proxy mode" for="s-proxy" hint="HTTP adds routing, headers and HTTP health checks. TCP forwards raw streams.">
+              <Field label="Proxy mode" for="s-proxy" hint="HTTP adds routing, headers and HTTP health checks (WebSocket upgrades work here too). ws is explicit WebSocket/HTTP, TCP forwards raw streams and UDP relays UDP packets.">
                 <select id="s-proxy" class="select" value={form().proxy_mode} onChange={(e) => set("proxy_mode", e.currentTarget.value as ProxyMode)}>
-                  <option value="http">http</option>
+                  <option value="http">http (HTTP + WebSocket)</option>
+                  <option value="ws">ws (WebSocket / HTTP upgrade)</option>
                   <option value="tcp">tcp</option>
+                  <option value="udp">udp</option>
                 </select>
               </Field>
               <Field label="Public port" for="s-public-port" error={err("public_port")} hint={`Range ${portRange()[0]}–${portRange()[1]}. Changes apply live.`}>

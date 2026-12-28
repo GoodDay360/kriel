@@ -374,10 +374,48 @@ async fn tls_server_name(host: &str) -> Result<rustls::pki_types::ServerName<'st
     rustls::pki_types::ServerName::try_from(host).map_err(|_| ApiError::validation("URL host is not a valid DNS name or IP address"))
 }
 
+fn ip_is_public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => !(v.is_private() || v.is_loopback() || v.is_link_local() || v.is_broadcast() || v.is_unspecified() || v.is_multicast() || v.octets()[0] == 0),
+        IpAddr::V6(v) => {
+            let seg = v.segments();
+            if v.is_loopback() || v.is_unspecified() || v.is_multicast() {
+                return false;
+            }
+            if (seg[0] & 0xfe00) == 0xfc00 || (seg[0] & 0xffc0) == 0xfe80 || (seg[0] & 0xffc0) == 0xfec0 {
+                return false;
+            }
+            if seg[0..5] == [0, 0, 0, 0, 0] && seg[5] == 0xffff {
+                let v4 = std::net::Ipv4Addr::new((seg[6] >> 8) as u8, seg[6] as u8, (seg[7] >> 8) as u8, seg[7] as u8);
+                return ip_is_public(IpAddr::V4(v4));
+            }
+            true
+        }
+    }
+}
+
+fn check_strict_target(url: &Url, strict: bool) -> Result<(), ApiError> {
+    if strict && url.scheme() != "https" {
+        return Err(ApiError::validation("game service downloads require https:// URLs"));
+    }
+    Ok(())
+}
+
 /// Download `url` (http or https, following up to 5 redirects) into `dest`.
 /// Fails with 413 when the body exceeds `max_bytes`; no external tools are used.
 pub async fn fetch_url_to_file(url: &str, dest: &Path, max_bytes: u64) -> Result<FetchResult, ApiError> {
+    fetch_url_to_file_impl(url, dest, max_bytes, false).await
+}
+
+/// Same as `fetch_url_to_file` but only allows https URLs and public IP addresses on every
+/// redirect (used for game-service metadata, Java runtimes, Fabric and Modrinth downloads).
+pub async fn fetch_url_to_file_public_https(url: &str, dest: &Path, max_bytes: u64) -> Result<FetchResult, ApiError> {
+    fetch_url_to_file_impl(url, dest, max_bytes, true).await
+}
+
+async fn fetch_url_to_file_impl(url: &str, dest: &Path, max_bytes: u64, strict: bool) -> Result<FetchResult, ApiError> {
     let mut current = parse_target(url)?;
+    check_strict_target(&current, strict)?;
     let mut redirects = 0usize;
     loop {
         let host = current.host_str().unwrap_or("").to_string();
@@ -388,7 +426,12 @@ pub async fn fetch_url_to_file(url: &str, dest: &Path, max_bytes: u64) -> Result
             .map_err(|e| upstream(format!("cannot resolve host '{host}': {e}")))?;
         let mut last_err: Option<std::io::Error> = None;
         let mut tcp: Option<TcpStream> = None;
+        let mut blocked = false;
         for addr in addrs {
+            if strict && !ip_is_public(addr.ip()) {
+                blocked = true;
+                continue;
+            }
             match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(addr)).await {
                 Ok(Ok(s)) => {
                     tcp = Some(s);
@@ -399,7 +442,7 @@ pub async fn fetch_url_to_file(url: &str, dest: &Path, max_bytes: u64) -> Result
             }
         }
         let Some(tcp) = tcp else {
-            let detail = last_err.map(|e| e.to_string()).unwrap_or_else(|| "no addresses returned".into());
+            let detail = last_err.map(|e| e.to_string()).unwrap_or_else(|| if blocked { "only non-public addresses were returned (blocked)".into() } else { "no addresses returned".into() });
             return Err(upstream(format!("cannot connect to {host}:{port}: {detail}")));
         };
         let _ = tcp.set_nodelay(true);
@@ -424,6 +467,7 @@ pub async fn fetch_url_to_file(url: &str, dest: &Path, max_bytes: u64) -> Result
                     return Err(upstream(format!("too many redirects (more than {MAX_REDIRECTS})")));
                 }
                 current = parse_target(&next)?;
+                check_strict_target(&current, strict)?;
             }
             OnceOutcome::Done { bytes, filename } => {
                 return Ok(FetchResult { bytes, final_url: current.to_string(), filename });
@@ -458,4 +502,233 @@ mod tests {
         assert_eq!(host_header(&Url::parse("https://example.com:8443/x").unwrap()), "example.com:8443");
         assert_eq!(request_target(&Url::parse("https://example.com/a/b?x=1").unwrap()), "/a/b?x=1");
     }
+}
+
+// ---------------- JSON API helpers (used by the Minecraft installer, Modrinth and BellSoft) ----------------
+
+async fn read_body_into_vec<S: AsyncRead + Unpin>(
+    reader: &mut BufReader<S>,
+    max_bytes: u64,
+    headers: &[(String, String)],
+) -> Result<Vec<u8>, ApiError> {
+    let chunked = headers
+        .iter()
+        .any(|(k, v)| k == "transfer-encoding" && v.to_ascii_lowercase().split(',').any(|t| t.trim() == "chunked"));
+    let content_length: Option<u64> = headers.iter().find(|(k, _)| k == "content-length").and_then(|(_, v)| v.trim().parse::<u64>().ok());
+    if !chunked {
+        if let Some(len) = content_length {
+            if len > max_bytes {
+                return Err(too_large(max_bytes));
+            }
+        }
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut buf = vec![0u8; 32 * 1024];
+    let push = |data: &[u8], out: &mut Vec<u8>| -> Result<(), ApiError> {
+        if out.len() as u64 + data.len() as u64 > max_bytes {
+            return Err(too_large(max_bytes));
+        }
+        out.extend_from_slice(data);
+        Ok(())
+    };
+    if chunked {
+        loop {
+            let line = read_chunk_line(reader).await?;
+            let size_part = line.split(';').next().unwrap_or("").trim();
+            if size_part.is_empty() {
+                continue;
+            }
+            let size = usize::from_str_radix(size_part, 16).map_err(|_| upstream("invalid chunked encoding in response"))?;
+            if size == 0 {
+                loop {
+                    let l = read_chunk_line(reader).await?;
+                    if l.is_empty() {
+                        break;
+                    }
+                }
+                break;
+            }
+            let mut remaining = size;
+            while remaining > 0 {
+                let want = remaining.min(buf.len());
+                let n = tokio::time::timeout(BODY_IDLE_TIMEOUT, reader.read(&mut buf[..want]))
+                    .await
+                    .map_err(|_| upstream("timed out reading the response"))?
+                    .map_err(|e| upstream(format!("read error while fetching URL: {e}")))?;
+                if n == 0 {
+                    return Err(upstream("connection closed before the response completed"));
+                }
+                push(&buf[..n], &mut out)?;
+                remaining -= n;
+            }
+            let mut crlf = [0u8; 2];
+            reader.read_exact(&mut crlf).await.map_err(|_| upstream("invalid chunk terminator in response"))?;
+        }
+    } else if let Some(mut remaining) = content_length {
+        while remaining > 0 {
+            let want = remaining.min(buf.len() as u64) as usize;
+            let n = tokio::time::timeout(BODY_IDLE_TIMEOUT, reader.read(&mut buf[..want]))
+                .await
+                .map_err(|_| upstream("timed out reading the response"))?
+                .map_err(|e| upstream(format!("read error while fetching URL: {e}")))?;
+            if n == 0 {
+                return Err(upstream("connection closed before the response completed"));
+            }
+            push(&buf[..n], &mut out)?;
+            remaining -= n as u64;
+        }
+    } else {
+        loop {
+            let n = tokio::time::timeout(BODY_IDLE_TIMEOUT, reader.read(&mut buf))
+                .await
+                .map_err(|_| upstream("timed out reading the response"))?
+                .map_err(|e| upstream(format!("read error while fetching URL: {e}")))?;
+            if n == 0 {
+                break;
+            }
+            push(&buf[..n], &mut out)?;
+        }
+    }
+    Ok(out)
+}
+
+async fn request_once_bytes<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: S,
+    url: &Url,
+    max_bytes: u64,
+    accept: &str,
+) -> Result<(Vec<u8>, u16), ApiError> {
+    let mut reader = BufReader::new(stream);
+    let req = format!(
+        "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: kriel/{} (self-hosted; Minecraft mod manager)\r\nAccept: {}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
+        request_target(url),
+        host_header(url),
+        env!("CARGO_PKG_VERSION"),
+        accept
+    );
+    tokio::time::timeout(HEADER_TIMEOUT, reader.get_mut().write_all(req.as_bytes()))
+        .await
+        .map_err(|_| upstream("timed out sending the request"))?
+        .map_err(|e| upstream(format!("cannot send request: {e}")))?;
+    tokio::time::timeout(HEADER_TIMEOUT, reader.get_mut().flush())
+        .await
+        .map_err(|_| upstream("timed out sending the request"))?
+        .map_err(|e| upstream(format!("cannot send request: {e}")))?;
+    let status_line = loop {
+        let line = read_header_line(&mut reader).await?;
+        if !line.is_empty() {
+            break line;
+        }
+    };
+    let mut parts = status_line.split_whitespace();
+    if !parts.next().unwrap_or("").starts_with("HTTP/") {
+        return Err(upstream(format!("server returned an invalid HTTP response: {status_line}")));
+    }
+    let status: u16 = parts.next().and_then(|c| c.parse().ok()).ok_or_else(|| upstream("server returned an invalid HTTP status line"))?;
+    let mut headers: Vec<(String, String)> = Vec::new();
+    let mut header_total = status_line.len();
+    loop {
+        let line = read_header_line(&mut reader).await?;
+        header_total += line.len();
+        if header_total > MAX_HEADER_BYTES {
+            return Err(upstream("response headers are too large"));
+        }
+        if line.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            headers.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
+        }
+    }
+    if matches!(status, 301 | 302 | 303 | 307 | 308) {
+        let loc = headers.iter().find(|(k, _)| k == "location").map(|(_, v)| v.as_str()).ok_or_else(|| upstream(format!("HTTP {status} redirect without a Location header")))?;
+        return Ok((loc.as_bytes().to_vec(), status));
+    }
+    if !(200..300).contains(&status) {
+        let body = read_body_into_vec(&mut reader, 4096, &headers).await.unwrap_or_default();
+        let preview = String::from_utf8_lossy(&body);
+        return Err(upstream(format!("remote server returned HTTP {status} for {}: {}", url.host_str().unwrap_or("URL"), preview.trim().chars().take(240).collect::<String>())));
+    }
+    let body = read_body_into_vec(&mut reader, max_bytes, &headers).await?;
+    Ok((body, status))
+}
+
+/// GET a URL and return its raw body plus the final URL (following redirects). Used for JSON APIs.
+pub async fn fetch_url_bytes(url: &str, max_bytes: u64, accept: &str) -> Result<(Vec<u8>, String), ApiError> {
+    fetch_url_bytes_impl(url, max_bytes, accept, false).await
+}
+
+pub async fn fetch_url_bytes_public_https(url: &str, max_bytes: u64, accept: &str) -> Result<(Vec<u8>, String), ApiError> {
+    fetch_url_bytes_impl(url, max_bytes, accept, true).await
+}
+
+async fn fetch_url_bytes_impl(url: &str, max_bytes: u64, accept: &str, strict: bool) -> Result<(Vec<u8>, String), ApiError> {
+    let mut current = parse_target(url)?;
+    check_strict_target(&current, strict)?;
+    let mut redirects = 0usize;
+    loop {
+        let host = current.host_str().unwrap_or("").to_string();
+        let port = current.port_or_known_default().ok_or_else(|| ApiError::validation("URL has no usable port"))?;
+        let addrs = tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::lookup_host((host.trim_matches(['[', ']']), port)))
+            .await
+            .map_err(|_| upstream(format!("timed out resolving host '{host}'")))?
+            .map_err(|e| upstream(format!("cannot resolve host '{host}': {e}")))?;
+        let mut last_err: Option<std::io::Error> = None;
+        let mut tcp: Option<TcpStream> = None;
+        let mut blocked = false;
+        for addr in addrs {
+            if strict && !ip_is_public(addr.ip()) {
+                blocked = true;
+                continue;
+            }
+            match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(addr)).await {
+                Ok(Ok(s)) => {
+                    tcp = Some(s);
+                    break;
+                }
+                Ok(Err(e)) => last_err = Some(e),
+                Err(_) => last_err = Some(std::io::Error::new(std::io::ErrorKind::TimedOut, "connection timed out")),
+            }
+        }
+        let Some(tcp) = tcp else {
+            let detail = last_err.map(|e| e.to_string()).unwrap_or_else(|| if blocked { "only non-public addresses were returned (blocked)".into() } else { "no addresses returned".into() });
+            return Err(upstream(format!("cannot connect to {host}:{port}: {detail}")));
+        };
+        let _ = tcp.set_nodelay(true);
+        let (body, status) = if current.scheme() == "https" {
+            let config = tls_config()?;
+            let connector = TlsConnector::from(config);
+            let server_name = tls_server_name(&host).await?;
+            let tls = tokio::time::timeout(TLS_HANDSHAKE_TIMEOUT, connector.connect(server_name, tcp))
+                .await
+                .map_err(|_| upstream(format!("TLS handshake with {host} timed out")))?
+                .map_err(|e| upstream(format!("TLS handshake with {host} failed: {e}")))?;
+            request_once_bytes(tls, &current, max_bytes, accept).await?
+        } else {
+            request_once_bytes(tcp, &current, max_bytes, accept).await?
+        };
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let loc = String::from_utf8_lossy(&body).to_string();
+            redirects += 1;
+            if redirects > MAX_REDIRECTS {
+                return Err(upstream(format!("too many redirects (more than {MAX_REDIRECTS})")));
+            }
+            let next = current.join(loc.trim()).map_err(|e| upstream(format!("invalid redirect URL '{}': {e}", loc.trim())))?;
+            current = parse_target(next.as_str())?;
+            check_strict_target(&current, strict)?;
+            continue;
+        }
+        return Ok((body, current.to_string()));
+    }
+}
+
+/// GET a URL and parse the response body as JSON.
+pub async fn fetch_json(url: &str, max_bytes: u64) -> Result<serde_json::Value, ApiError> {
+    let (body, _) = fetch_url_bytes(url, max_bytes, "application/json").await?;
+    serde_json::from_slice(&body).map_err(|e| upstream(format!("remote server returned invalid JSON: {e}")))
+}
+
+pub async fn fetch_json_public_https(url: &str, max_bytes: u64) -> Result<serde_json::Value, ApiError> {
+    let (body, _) = fetch_url_bytes_public_https(url, max_bytes, "application/json").await?;
+    serde_json::from_slice(&body).map_err(|e| upstream(format!("remote server returned invalid JSON: {e}")))
 }

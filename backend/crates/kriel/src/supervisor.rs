@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::Duration;
 
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Child;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -35,6 +35,7 @@ pub struct ProcessCtl {
     pub intentional: AtomicBool,
     pub release_id: String,
     pub port: u16,
+    pub stdin: tokio::sync::Mutex<Option<tokio::process::ChildStdin>>,
 }
 
 struct RuntimeInner {
@@ -635,7 +636,7 @@ impl AppManager {
             .current_dir(&cwd)
             .env_clear()
             .envs(&env)
-            .stdin(Stdio::null())
+            .stdin(if app.kind == "game" { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         platform::configure_command(&mut cmd, app.run_as_user.as_deref())?;
@@ -655,6 +656,7 @@ impl AppManager {
                 }
             })?;
         let pid = child.id().ok_or_else(|| "spawned process has no pid".to_string())?;
+        let stdin = child.stdin.take();
         let gen = rt.next_generation();
         let started_at = now_ms();
         let (exit_tx, exit_rx) = watch::channel(None);
@@ -672,6 +674,7 @@ impl AppManager {
             intentional: AtomicBool::new(false),
             release_id: release.id.clone(),
             port,
+            stdin: tokio::sync::Mutex::new(stdin),
         });
         if let Some(out) = child.stdout.take() {
             let rt2 = rt.clone();
@@ -718,6 +721,18 @@ impl AppManager {
         ctl: &Arc<ProcessCtl>,
         port: u16,
     ) -> Result<i64, String> {
+        if app.proxy_mode == ProxyMode::Udp && app.health_type == HealthType::None {
+            // UDP-only apps have no TCP port to probe; give the process a moment to fail fast
+            // if it cannot exec, then treat it as ready.
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            if let Some(info) = ctl.exit_rx.borrow().clone() {
+                return Err(format!(
+                    "process exited during startup ({})",
+                    info.code.map(|c| format!("exit code {c}")).unwrap_or_else(|| "killed by signal".into())
+                ));
+            }
+            return Ok(now_ms());
+        }
         let probe_type = if app.health_type == HealthType::Http { HealthType::Http } else { HealthType::Tcp };
         let timeout_secs = app.start_timeout_secs.max(1) as u64;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
@@ -1360,6 +1375,18 @@ impl AppManager {
     /// Snapshot of the runtime's current process (if any).
     pub fn current_process(&self, rt: &Arc<AppRuntime>) -> Option<Arc<ProcessCtl>> {
         rt.inner.read().unwrap_or_else(|e| e.into_inner()).process.clone()
+    }
+
+    /// Write a line to the current process's stdin (used by the game server console).
+    pub async fn send_console_line(&self, app_id: &str, line: &str) -> Result<(), String> {
+        let rt = self.get_runtime(app_id).ok_or_else(|| "app runtime not found".to_string())?;
+        let ctl = self.current_process(&rt).ok_or_else(|| "server is not running".to_string())?;
+        let mut guard = ctl.stdin.lock().await;
+        let Some(stdin) = guard.as_mut() else { return Err("console input is closed".into()); };
+        stdin.write_all(line.as_bytes()).await.map_err(|e| format!("write console failed: {e}"))?;
+        stdin.write_all(b"\n").await.map_err(|e| format!("write console failed: {e}"))?;
+        stdin.flush().await.map_err(|e| format!("write console failed: {e}"))?;
+        Ok(())
     }
 
     /// Pick a free, currently-unused internal port for a staging (zero-downtime deploy) candidate.

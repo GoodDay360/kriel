@@ -135,7 +135,7 @@ export function AppDetailPage(props: { id: string }): any {
 
   const isStopped = () => app()?.desired_state === "stopped";
   const publicUrl = () => {
-    if (!app() || app()!.proxy_mode !== "http") return null;
+    if (!app() || (app()!.proxy_mode !== "http" && app()!.proxy_mode !== "ws")) return null;
     const host = typeof window !== "undefined" ? window.location.hostname : "localhost";
     return `http://${host}:${app()!.public_port}`;
   };
@@ -195,7 +195,7 @@ export function AppDetailPage(props: { id: string }): any {
                   </div>
                   <div class="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5 text-[12.5px]">
                     <span class="mono inline-flex items-center gap-1.5" style={{ color: "var(--text-muted)" }}>
-                      {detail().proxy_mode === "http" ? "HTTP" : "TCP"} :{detail().public_port}
+                      {detail().proxy_mode.toUpperCase()} :{detail().public_port}
                       <span style={{ color: "var(--text-faint)" }}>→</span>:{detail().internal_port}
                       <CopyButton value={`:${detail().public_port}`} size="sm" />
                     </span>

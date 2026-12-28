@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use sysinfo::{Components, Disks, Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
-use crate::models::{HostPoint, now_ms};
+use crate::models::{DiskUsage, HostPoint, now_ms};
 
 pub struct HostMetricsSource {
     inner: Mutex<HostInner>,
@@ -78,6 +78,10 @@ impl HostMetricsSource {
             load1: System::load_average().one,
             temp_c: temp,
         }
+    }
+
+    pub fn disks(&self) -> Vec<DiskUsage> {
+        super::list_disks(None)
     }
 }
 

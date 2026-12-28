@@ -9,6 +9,9 @@ use crate::models::*;
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_init.sql")),
     (2, include_str!("../migrations/0002_app_website.sql")),
+    (3, include_str!("../migrations/0003_game_services.sql")),
+    (4, include_str!("../migrations/0004_game_backups.sql")),
+    (5, include_str!("../migrations/0005_game_jvm_settings.sql")),
 ];
 
 pub struct Db {
@@ -73,7 +76,7 @@ impl Db {
     }
 
     fn migrate(&self) -> rusqlite::Result<()> {
-        let conn = self.lock()?;
+        let mut conn = self.lock()?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);",
         )?;
@@ -82,8 +85,10 @@ impl Db {
                 .query_row("SELECT version FROM schema_migrations WHERE version = ?1", params![version], |r| r.get(0))
                 .optional()?;
             if applied.is_none() {
-                conn.execute_batch(sql)?;
-                conn.execute("INSERT INTO schema_migrations(version, applied_at) VALUES (?1, ?2)", params![version, now_ms()])?;
+                let tx = conn.transaction()?;
+                tx.execute_batch(sql)?;
+                tx.execute("INSERT INTO schema_migrations(version, applied_at) VALUES (?1, ?2)", params![version, now_ms()])?;
+                tx.commit()?;
             }
         }
         Ok(())
@@ -214,15 +219,15 @@ impl Db {
     // ---------- apps ----------
     pub fn insert_app(&self, a: &AppRecord) -> rusqlite::Result<()> {
         self.lock()?.execute(
-            "INSERT INTO apps(id,name,public_port,internal_port,host_bind,proxy_mode,idle_sleep,idle_timeout_secs,health_type,health_path,health_interval_secs,health_timeout_secs,health_failure_threshold,restart_policy,start_timeout_secs,grace_secs,env_port_var,args_template,command,working_dir,data_dir,run_as_user,limits_json,desired_state,current_release_id,created_at,updated_at,website)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)",
+            "INSERT INTO apps(id,name,public_port,internal_port,host_bind,proxy_mode,idle_sleep,idle_timeout_secs,health_type,health_path,health_interval_secs,health_timeout_secs,health_failure_threshold,restart_policy,start_timeout_secs,grace_secs,env_port_var,args_template,command,working_dir,data_dir,run_as_user,limits_json,desired_state,current_release_id,created_at,updated_at,website,kind)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29)",
             params![
                 a.id, a.name, a.public_port, a.internal_port, a.host_bind, a.proxy_mode.as_str(), a.idle_sleep as i64,
                 a.idle_timeout_secs, a.health_type.as_str(), a.health_path, a.health_interval_secs, a.health_timeout_secs,
                 a.health_failure_threshold, a.restart_policy.as_str(), a.start_timeout_secs, a.grace_secs, a.env_port_var,
                 a.args_template, a.command, a.working_dir, a.data_dir, a.run_as_user,
                 serde_json::to_string(&a.limits).unwrap_or_else(|_| "{}".into()),
-                a.desired_state.as_str(), a.current_release_id, a.created_at, a.updated_at, a.website
+                a.desired_state.as_str(), a.current_release_id, a.created_at, a.updated_at, a.website, a.kind
             ],
         )?;
         Ok(())
@@ -234,14 +239,14 @@ impl Db {
              idle_timeout_secs=?7, health_type=?8, health_path=?9, health_interval_secs=?10, health_timeout_secs=?11,
              health_failure_threshold=?12, restart_policy=?13, start_timeout_secs=?14, grace_secs=?15, env_port_var=?16,
              args_template=?17, command=?18, working_dir=?19, data_dir=?20, run_as_user=?21, limits_json=?22,
-             desired_state=?23, current_release_id=?24, updated_at=?25, website=?26 WHERE id=?27",
+             desired_state=?23, current_release_id=?24, updated_at=?25, website=?26, kind=?27 WHERE id=?28",
             params![
                 a.name, a.public_port, a.internal_port, a.host_bind, a.proxy_mode.as_str(), a.idle_sleep as i64,
                 a.idle_timeout_secs, a.health_type.as_str(), a.health_path, a.health_interval_secs, a.health_timeout_secs,
                 a.health_failure_threshold, a.restart_policy.as_str(), a.start_timeout_secs, a.grace_secs, a.env_port_var,
                 a.args_template, a.command, a.working_dir, a.data_dir, a.run_as_user,
                 serde_json::to_string(&a.limits).unwrap_or_else(|_| "{}".into()),
-                a.desired_state.as_str(), a.current_release_id, a.updated_at, a.website, a.id
+                a.desired_state.as_str(), a.current_release_id, a.updated_at, a.website, a.kind, a.id
             ],
         )?;
         Ok(())
@@ -256,6 +261,7 @@ impl Db {
         let limits: Limits = serde_json::from_str(&limits_json).unwrap_or_default();
         Ok(AppRecord {
             id: r.get(0)?,
+            kind: r.get(28).unwrap_or_else(|_| "app".to_string()),
             name: r.get(1)?,
             public_port: r.get(2)?,
             internal_port: r.get(3)?,
@@ -286,7 +292,7 @@ impl Db {
         })
     }
 
-    const APP_COLS: &'static str = "id,name,public_port,internal_port,host_bind,proxy_mode,idle_sleep,idle_timeout_secs,health_type,health_path,health_interval_secs,health_timeout_secs,health_failure_threshold,restart_policy,start_timeout_secs,grace_secs,env_port_var,args_template,command,working_dir,data_dir,run_as_user,limits_json,desired_state,current_release_id,created_at,updated_at,website";
+    const APP_COLS: &'static str = "id,name,public_port,internal_port,host_bind,proxy_mode,idle_sleep,idle_timeout_secs,health_type,health_path,health_interval_secs,health_timeout_secs,health_failure_threshold,restart_policy,start_timeout_secs,grace_secs,env_port_var,args_template,command,working_dir,data_dir,run_as_user,limits_json,desired_state,current_release_id,created_at,updated_at,website,kind";
 
     pub fn get_app(&self, id: &str) -> rusqlite::Result<Option<AppRecord>> {
         let sql = format!("SELECT {} FROM apps WHERE id = ?1", Self::APP_COLS);
@@ -721,6 +727,183 @@ impl Db {
         Ok(())
     }
 
+    // ---------- game services ----------
+    pub fn list_apps_kind(&self, kind: &str) -> rusqlite::Result<Vec<AppRecord>> {
+        let sql = format!("SELECT {} FROM apps WHERE kind = ?1 ORDER BY name COLLATE NOCASE", Self::APP_COLS);
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![kind], Self::app_from_row)?;
+        rows.collect()
+    }
+
+    pub fn insert_game(&self, g: &GameRecord) -> rusqlite::Result<()> {
+        self.lock()?.execute(
+            "INSERT INTO game_servers(app_id,game,mc_version,loader,loader_version,java_major,java_path,server_dir,install_state,install_error,install_log,memory_mb,motd,accept_eula,created_at,updated_at,backup_enabled,backup_interval_hours,backup_count,backup_root,last_backup_at,last_backup_error,xms_mb,custom_args)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)",
+            params![
+                g.app_id, g.game, g.mc_version, g.loader, g.loader_version, g.java_major, g.java_path, g.server_dir,
+                g.install_state, g.install_error, g.install_log, g.memory_mb, g.motd, g.accept_eula as i64,
+                g.created_at, g.updated_at, g.backup_enabled as i64, g.backup_interval_hours, g.backup_count,
+                g.backup_root, g.last_backup_at, g.last_backup_error, g.xms_mb, g.custom_args
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn game_from_row(r: &Row<'_>) -> rusqlite::Result<GameRecord> {
+        let memory_mb = r.get::<_, i64>(11)? as u32;
+        let xms_mb = r
+            .get::<_, Option<i64>>(22)
+            .ok()
+            .flatten()
+            .map(|v| v.max(0) as u32)
+            .unwrap_or_else(|| default_xms_mb(memory_mb));
+        Ok(GameRecord {
+            app_id: r.get(0)?,
+            game: r.get(1)?,
+            mc_version: r.get(2)?,
+            loader: r.get(3)?,
+            loader_version: r.get(4)?,
+            java_major: r.get::<_, Option<i64>>(5)?.map(|v| v as u32),
+            java_path: r.get(6)?,
+            server_dir: r.get(7)?,
+            install_state: r.get(8)?,
+            install_error: r.get(9)?,
+            install_log: r.get(10)?,
+            memory_mb,
+            xms_mb,
+            custom_args: r.get::<_, String>(23).unwrap_or_default(),
+            motd: r.get(12)?,
+            accept_eula: r.get::<_, i64>(13)? != 0,
+            created_at: r.get(14)?,
+            updated_at: r.get(15)?,
+            backup_enabled: r.get::<_, i64>(16).unwrap_or(0) != 0,
+            backup_interval_hours: r.get::<_, i64>(17).unwrap_or(6) as u32,
+            backup_count: r.get::<_, i64>(18).unwrap_or(1) as u32,
+            backup_root: r.get(19).unwrap_or(None),
+            last_backup_at: r.get(20).unwrap_or(None),
+            last_backup_error: r.get(21).unwrap_or(None),
+        })
+    }
+
+    const GAME_COLS: &'static str = "app_id,game,mc_version,loader,loader_version,java_major,java_path,server_dir,install_state,install_error,install_log,memory_mb,motd,accept_eula,created_at,updated_at,backup_enabled,backup_interval_hours,backup_count,backup_root,last_backup_at,last_backup_error,xms_mb,custom_args";
+
+    pub fn get_game(&self, app_id: &str) -> rusqlite::Result<Option<GameRecord>> {
+        let sql = format!("SELECT {} FROM game_servers WHERE app_id = ?1", Self::GAME_COLS);
+        self.lock()?.query_row(&sql, params![app_id], Self::game_from_row).optional()
+    }
+
+    pub fn list_games(&self) -> rusqlite::Result<Vec<GameRecord>> {
+        let sql = format!("SELECT {} FROM game_servers ORDER BY created_at DESC", Self::GAME_COLS);
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([], Self::game_from_row)?;
+        rows.collect()
+    }
+
+    pub fn update_game_settings(&self, app_id: &str, memory_mb: u32, xms_mb: u32, motd: &str, custom_args: &str) -> rusqlite::Result<()> {
+        self.lock()?.execute(
+            "UPDATE game_servers SET memory_mb=?2, xms_mb=?3, motd=?4, custom_args=?5, updated_at=?6 WHERE app_id=?1",
+            params![app_id, memory_mb, xms_mb, motd, custom_args, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_game_backup_settings(&self, app_id: &str, enabled: bool, interval_hours: u32, count: u32, root: Option<&str>) -> rusqlite::Result<()> {
+        self.lock()?.execute(
+            "UPDATE game_servers SET backup_enabled=?2, backup_interval_hours=?3, backup_count=?4, backup_root=?5, updated_at=?6 WHERE app_id=?1",
+            params![app_id, enabled as i64, interval_hours, count, root, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn game_set_backup_result(&self, app_id: &str, last_backup_at: Option<i64>, error: Option<&str>) -> rusqlite::Result<()> {
+        self.lock()?.execute(
+            "UPDATE game_servers SET last_backup_at=COALESCE(?2, last_backup_at), last_backup_error=?3, updated_at=?4 WHERE app_id=?1",
+            params![app_id, last_backup_at, error, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_game(&self, g: &GameRecord) -> rusqlite::Result<()> {
+        self.lock()?.execute(
+            "UPDATE game_servers SET loader_version=?2, java_major=?3, java_path=?4, install_state=?5, install_error=?6, install_log=?7,
+             memory_mb=?8, motd=?9, accept_eula=?10, updated_at=?11, backup_enabled=?12, backup_interval_hours=?13,
+             backup_count=?14, backup_root=?15, last_backup_at=?16, last_backup_error=?17, xms_mb=?18, custom_args=?19 WHERE app_id=?1",
+            params![
+                g.app_id, g.loader_version, g.java_major, g.java_path, g.install_state, g.install_error, g.install_log,
+                g.memory_mb, g.motd, g.accept_eula as i64, g.updated_at,
+                g.backup_enabled as i64, g.backup_interval_hours, g.backup_count, g.backup_root, g.last_backup_at, g.last_backup_error,
+                g.xms_mb, g.custom_args
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn game_set_install(&self, app_id: &str, state: &str, error: Option<&str>, java_major: Option<u32>, java_path: Option<&str>, loader_version: Option<&str>) -> rusqlite::Result<()> {
+        self.lock()?.execute(
+            "UPDATE game_servers SET install_state=?2, install_error=?3, java_major=COALESCE(?4, java_major), java_path=COALESCE(?5, java_path), loader_version=COALESCE(?6, loader_version), updated_at=?7 WHERE app_id=?1",
+            params![app_id, state, error, java_major, java_path, loader_version, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn game_append_log(&self, app_id: &str, line: &str) -> rusqlite::Result<()> {
+        let conn = self.lock()?;
+        let mut log: String = conn.query_row("SELECT install_log FROM game_servers WHERE app_id=?1", params![app_id], |r| r.get(0)).optional()?.unwrap_or_default();
+        if !log.is_empty() {
+            log.push('\n');
+        }
+        log.push_str(line);
+        if log.len() > 128 * 1024 {
+            let mut cut = log.len() - 128 * 1024;
+            while cut < log.len() && !log.is_char_boundary(cut) { cut += 1; }
+            log = log[cut..].to_string();
+        }
+        conn.execute("UPDATE game_servers SET install_log=?2, updated_at=?3 WHERE app_id=?1", params![app_id, log, now_ms()])?;
+        Ok(())
+    }
+
+    pub fn game_mods_count(&self, app_id: &str) -> rusqlite::Result<i64> {
+        self.lock()?.query_row("SELECT COUNT(*) FROM game_mods WHERE app_id=?1", params![app_id], |r| r.get(0))
+    }
+
+    pub fn list_game_mods(&self, app_id: &str) -> rusqlite::Result<Vec<GameModRecord>> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare("SELECT app_id,project_id,slug,title,version_id,version_number,filename,icon_url,auto_update,installed_at,updated_at FROM game_mods WHERE app_id=?1 ORDER BY title COLLATE NOCASE")?;
+        let rows = stmt.query_map(params![app_id], |r| Ok(GameModRecord {
+            app_id: r.get(0)?, project_id: r.get(1)?, slug: r.get(2)?, title: r.get(3)?, version_id: r.get(4)?,
+            version_number: r.get(5)?, filename: r.get(6)?, icon_url: r.get(7)?, auto_update: r.get::<_, i64>(8)? != 0,
+            installed_at: r.get(9)?, updated_at: r.get(10)?,
+        }))?;
+        rows.collect()
+    }
+
+    pub fn get_game_mod(&self, app_id: &str, project_id: &str) -> rusqlite::Result<Option<GameModRecord>> {
+        let conn = self.lock()?;
+        conn.query_row("SELECT app_id,project_id,slug,title,version_id,version_number,filename,icon_url,auto_update,installed_at,updated_at FROM game_mods WHERE app_id=?1 AND project_id=?2", params![app_id, project_id], |r| Ok(GameModRecord {
+            app_id: r.get(0)?, project_id: r.get(1)?, slug: r.get(2)?, title: r.get(3)?, version_id: r.get(4)?,
+            version_number: r.get(5)?, filename: r.get(6)?, icon_url: r.get(7)?, auto_update: r.get::<_, i64>(8)? != 0,
+            installed_at: r.get(9)?, updated_at: r.get(10)?,
+        })).optional()
+    }
+
+    pub fn upsert_game_mod(&self, m: &GameModRecord) -> rusqlite::Result<()> {
+        self.lock()?.execute(
+            "INSERT INTO game_mods(app_id,project_id,slug,title,version_id,version_number,filename,icon_url,auto_update,installed_at,updated_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+             ON CONFLICT(app_id,project_id) DO UPDATE SET slug=excluded.slug, title=excluded.title, version_id=excluded.version_id,
+               version_number=excluded.version_number, filename=excluded.filename, icon_url=excluded.icon_url,
+               auto_update=excluded.auto_update, updated_at=excluded.updated_at",
+            params![m.app_id, m.project_id, m.slug, m.title, m.version_id, m.version_number, m.filename, m.icon_url, m.auto_update as i64, m.installed_at, m.updated_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_game_mod(&self, app_id: &str, project_id: &str) -> rusqlite::Result<bool> {
+        Ok(self.lock()?.execute("DELETE FROM game_mods WHERE app_id=?1 AND project_id=?2", params![app_id, project_id])? > 0)
+    }
+
     // ---------- maintenance ----------
     pub fn cleanup(&self, now: i64, log_cutoff: i64) -> rusqlite::Result<()> {
         let conn = self.lock()?;
@@ -748,6 +931,10 @@ fn upsert_rollup_tx(tx: &rusqlite::Transaction<'_>, app_id: &str, ts: i64, resol
         ],
     )?;
     Ok(())
+}
+
+pub fn default_xms_mb(memory_mb: u32) -> u32 {
+    (memory_mb / 4).clamp(128, 1024).min(memory_mb.max(1))
 }
 
 #[cfg(test)]

@@ -234,7 +234,7 @@ pub fn cutoffs(now_ms: i64, retention_ms: i64) -> Cutoffs {
     Cutoffs { raw_cutoff: raw, min_cutoff: min, retention_cutoff: now_ms - retention_ms }
 }
 
-pub fn host_point_to_live(h: &HostPoint, app_count: usize, running_count: usize, uptime_secs: u64) -> crate::models::HostLive {
+pub fn host_point_to_live(h: &HostPoint, disks: &[crate::models::DiskUsage], app_count: usize, running_count: usize, uptime_secs: u64) -> crate::models::HostLive {
     crate::models::HostLive {
         ts: h.ts,
         cpu_pct: h.cpu_pct,
@@ -247,6 +247,7 @@ pub fn host_point_to_live(h: &HostPoint, app_count: usize, running_count: usize,
         uptime_secs,
         app_count,
         running_count,
+        disks: disks.to_vec(),
     }
 }
 

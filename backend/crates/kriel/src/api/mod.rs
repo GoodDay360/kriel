@@ -1,4 +1,5 @@
 pub mod apps;
+pub mod games;
 
 use std::net::SocketAddr;
 use std::path::{Path as FsPath, PathBuf};
@@ -312,7 +313,8 @@ pub fn build_router(state: Arc<ServerState>) -> Router {
         .route("/fs/check-executable", post(fs_check))
         .route("/deploys/upload", post(upload_handler).layer(DefaultBodyLimit::disable()))
         .route("/deploys/fetch-url", post(fetch_url_handler))
-        .route("/import/systemd", get(systemd_scan).post(systemd_import));
+        .route("/import/systemd", get(systemd_scan).post(systemd_import))
+        .merge(games::routes());
 
     let api = api.fallback(api_not_found);
     Router::new()
@@ -1012,7 +1014,7 @@ fn rand_id_rel() -> String {
 #[folder = "../../web-dist/"]
 struct FrontendAssets;
 
-const INDEX_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+const INDEX_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://cdn.modrinth.com; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 async fn static_handler(State(state): State<Arc<ServerState>>, req: Request) -> Response {
     let path = req.uri().path().to_string();
@@ -1117,7 +1119,7 @@ impl Modify for SecurityAddon {
         Meta, Features, MetaDefaults, FirewallInfo, FirewallCommand,
         AppSummary, AppDetail, AppCreate, AppUpdate, RuntimeStatus, Limits, FeatureNote, EnvItem, EnvImport, AppEnvUpdate, EnvVar,
         AppState, ProxyMode, HealthType, RestartPolicy, DesiredState, SourceType,
-        StateEvent, LogLine, MetricPoint, HostPoint, HostLive, AppMetricsResponse, HostMetricsResponse,
+        StateEvent, LogLine, MetricPoint, HostPoint, HostLive, DiskUsage, AppMetricsResponse, HostMetricsResponse,
         UploadInfo, ArchiveFile, ExecutableInfo, Deploy, DeployLogLine, Release, DeployFromUpload, DeployFromPath, FetchUrlRequest,
         ApiToken, ApiTokenCreate, ApiTokenCreated, AuditEntry, SettingsEnv, EnvVarSetting,
         FsListing, FsEntry, FsCheckRequest, FsCheckResponse, SystemdProposed, SystemdScan, SystemdImportRequest, SystemdImportResponse, SystemdImportError,

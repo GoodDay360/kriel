@@ -7,7 +7,7 @@ import { CompactThemePicker } from "./ThemePicker";
 import { meta, sessionUser } from "../lib/session";
 
 interface NavDef {
-  name: "overview" | "new-app" | "settings";
+  name: "overview" | "new-service" | "settings";
   label: string;
   href: string;
   icon: IconName;
@@ -15,13 +15,14 @@ interface NavDef {
 
 const NAV: NavDef[] = [
   { name: "overview", label: "Overview", href: "/", icon: "grid" },
-  { name: "new-app", label: "New app", href: "/apps/new", icon: "plus" },
+  { name: "new-service", label: "New service", href: "/services/new", icon: "plus" },
   { name: "settings", label: "Settings", href: "/settings", icon: "settings" },
 ];
 
-function isActive(current: string, routeName: string): boolean {
-  if (current === "app") return routeName === "overview";
-  return current === routeName;
+function isActive(current: string, navName: string): boolean {
+  if (current === "app" || current === "game") return navName === "overview";
+  if (["new-service", "new-app", "game-new", "game-loader", "game-install"].includes(current)) return navName === "new-service";
+  return current === navName;
 }
 
 function ThemeButton(props: { placement?: "right-end" | "bottom-end"; compact?: boolean }): JSX.Element {
@@ -58,7 +59,7 @@ export function Layout(props: ParentProps<{ onLogout: () => void }>): JSX.Elemen
           <div class="min-w-0">
             <div class="text-[15px] font-bold tracking-tight leading-tight">Kriel</div>
             <div class="text-[11px] mono" style={{ color: "var(--text-faint)" }}>
-              app host {version() && `· v${version()}`}
+              service host {version() && `· v${version()}`}
             </div>
           </div>
         </div>

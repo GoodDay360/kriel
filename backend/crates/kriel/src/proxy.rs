@@ -21,8 +21,9 @@ use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use serde_json::json;
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::oneshot;
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::sync::{mpsc, oneshot};
+use std::collections::HashMap;
 
 use crate::models::ProxyMode;
 use crate::state::AppState as ServerState;
@@ -87,16 +88,15 @@ pub async fn bind_proxy(
     mode: ProxyMode,
     target_port: Arc<AtomicU16>,
 ) -> Result<ProxyHandle, BindError> {
-    let listener = TcpListener::bind((bind_host, public_port)).await.map_err(|e| map_bind_error(bind_host, public_port, e))?;
     let (tx, rx) = oneshot::channel::<()>();
     let app_id = rt.app_id.clone();
     let bind_addr = format!("{bind_host}:{public_port}");
-    let task = match mode {
-        ProxyMode::Tcp => {
-            let rt2 = rt.clone();
-            tokio::spawn(tcp_accept_loop(listener, rt2, rx))
-        }
-        ProxyMode::Http => {
+    let task = if mode == ProxyMode::Udp {
+        let sock = UdpSocket::bind((bind_host, public_port)).await.map_err(|e| map_bind_error(bind_host, public_port, e))?;
+        tokio::spawn(udp_accept_loop(sock, rt.clone(), target_port.clone(), rx))
+    } else {
+        let listener = TcpListener::bind((bind_host, public_port)).await.map_err(|e| map_bind_error(bind_host, public_port, e))?;
+        if mode.is_http() {
             let client = Client::builder(TokioExecutor::new())
                 .pool_max_idle_per_host(0)
                 .build_http::<Body>();
@@ -109,6 +109,9 @@ pub async fn bind_proxy(
                     })
                     .await;
             })
+        } else {
+            let rt2 = rt.clone();
+            tokio::spawn(tcp_accept_loop(listener, rt2, rx))
         }
     };
     Ok(ProxyHandle {
@@ -372,4 +375,131 @@ async fn http_proxy_handler(
         }
     };
     out.body(Body::from_stream(guarded)).unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
+}
+
+
+// ---------------- UDP proxy (one NAT-style session per client address) ----------------
+
+struct UdpSession {
+    tx: mpsc::Sender<Vec<u8>>,
+    last_active: std::time::Instant,
+}
+
+async fn udp_accept_loop(sock: UdpSocket, rt: Arc<AppRuntime>, target_port: Arc<AtomicU16>, mut shutdown: oneshot::Receiver<()>) {
+    let sock = Arc::new(sock);
+    let mut sessions: HashMap<SocketAddr, UdpSession> = HashMap::new();
+    let mut buf = vec![0u8; 65535];
+    let idle_timeout = Duration::from_secs(60);
+    const MAX_UDP_SESSIONS: usize = 256;
+    let mut cleanup = tokio::time::interval(Duration::from_secs(10));
+    cleanup.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            _ = &mut shutdown => break,
+            _ = cleanup.tick() => {
+                let now = std::time::Instant::now();
+                sessions.retain(|_, s| now.duration_since(s.last_active) < idle_timeout);
+            }
+            res = sock.recv_from(&mut buf) => {
+                let (n, peer) = match res {
+                    Ok(v) => v,
+                    Err(e) => {
+                        tracing::warn!("udp proxy recv error for {}: {e}", rt.app_id);
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        continue;
+                    }
+                };
+                let mut packet = buf[..n].to_vec();
+                if let Some(sess) = sessions.get_mut(&peer) {
+                    sess.last_active = std::time::Instant::now();
+                    match sess.tx.try_send(packet) {
+                        Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => continue,
+                        Err(mpsc::error::TrySendError::Closed(_)) => {
+                            sessions.remove(&peer);
+                            packet = buf[..n].to_vec();
+                        }
+                    }
+                }
+                if sessions.len() >= MAX_UDP_SESSIONS {
+                    // Evict the least-recently-active session instead of growing without bound.
+                    if let Some(oldest) = sessions.iter().min_by_key(|(_, s)| s.last_active).map(|(addr, _)| *addr) {
+                        sessions.remove(&oldest);
+                    }
+                }
+                let Ok(state) = rt.upgrade_state() else { continue };
+                let rt2 = rt.clone();
+                let sock2 = sock.clone();
+                let target_port = target_port.clone();
+                let (tx, mut rx) = mpsc::channel::<Vec<u8>>(16);
+                let _ = tx.try_send(packet);
+                sessions.insert(peer, UdpSession { tx, last_active: std::time::Instant::now() });
+                tokio::spawn(async move {
+                    // Wait until the app is ready (wakes idle apps on first UDP packet).
+                    let _guard = match ensure_ready_with_slot(&rt2, &state).await {
+                        Ok(g) => g,
+                        Err(e) => {
+                            tracing::debug!("udp proxy {} dropped packet: {e}", rt2.app_id);
+                            return;
+                        }
+                    };
+                    let port = target_port.load(Ordering::Relaxed);
+                    let Ok(upstream) = UdpSocket::bind("127.0.0.1:0").await else { return };
+                    if upstream.connect(("127.0.0.1", port)).await.is_err() {
+                        return;
+                    }
+                    let upstream = Arc::new(upstream);
+                    let (out_tx, mut out_rx) = mpsc::channel::<Vec<u8>>(64);
+                    let up2 = upstream.clone();
+                    let mut sink = tokio::spawn(async move {
+                        while let Some(pkt) = out_rx.recv().await {
+                            if up2.send(&pkt).await.is_err() {
+                                break;
+                            }
+                        }
+                    });
+                    let up3 = upstream.clone();
+                    let rt3 = rt2.clone();
+                    let sock3 = sock2.clone();
+                    let mut reader = tokio::spawn(async move {
+                        let mut rbuf = vec![0u8; 65535];
+                        loop {
+                            match up3.recv(&mut rbuf).await {
+                                Ok(m) => {
+                                    rt3.metrics.add_tcp_bytes(0, m as u64);
+                                    let _ = sock3.send_to(&rbuf[..m], peer).await;
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                    });
+                    let mut idle = tokio::time::interval(Duration::from_secs(15));
+                    idle.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    let mut idle_ticks = 0u32;
+                    loop {
+                        tokio::select! {
+                            _ = &mut reader => break,
+                            _ = &mut sink => break,
+                            pkt = rx.recv() => {
+                                idle_ticks = 0;
+                                match pkt {
+                                    Some(p) => {
+                                        rt2.metrics.add_tcp_bytes(p.len() as u64, 0);
+                                        if out_tx.send(p).await.is_err() { break; }
+                                    }
+                                    None => break,
+                                }
+                            }
+                            _ = idle.tick() => {
+                                idle_ticks += 1;
+                                if idle_ticks >= 4 { break; } // 60s idle
+                            }
+                        }
+                    }
+                    drop(out_tx);
+                    sink.abort();
+                    reader.abort();
+                });
+            }
+        }
+    }
 }

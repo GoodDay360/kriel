@@ -397,6 +397,9 @@ pub fn releases_list(state: &ServerState, app: &AppRecord) -> Result<Vec<Release
 /// Create a release from an uploaded executable/archive and queue the deploy.
 pub async fn deploy_from_upload(state: Arc<ServerState>, app_id: &str, req: DeployFromUpload, actor: &str) -> Result<Deploy, ApiError> {
     let app = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("app not found"))?;
+    if app.kind != "app" {
+        return Err(ApiError::validation("game services are installed from /api/games, not via app deploys"));
+    }
     let (info, _dir) = read_upload_info(&state, &req.upload_id)?;
     let entry = choose_entrypoint(&state, &info, req.entrypoint.as_deref())?;
     let info2 = info.clone();
@@ -416,7 +419,10 @@ pub async fn deploy_from_upload(state: Arc<ServerState>, app_id: &str, req: Depl
 
 /// Create a release that points at an existing executable on the server (runs in place).
 pub async fn deploy_from_path(state: Arc<ServerState>, app_id: &str, req: DeployFromPath, actor: &str) -> Result<Deploy, ApiError> {
-    state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("app not found"))?;
+    let app_check = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("app not found"))?;
+    if app_check.kind != "app" {
+        return Err(ApiError::validation("game services are installed from /api/games, not via app deploys"));
+    }
     let raw = req.path.trim().to_string();
     if raw.is_empty() {
         return Err(ApiError::validation("path is required"));
@@ -454,6 +460,9 @@ pub async fn deploy_from_path(state: Arc<ServerState>, app_id: &str, req: Deploy
 /// Roll back to an existing release: starts it, switches on readiness, keeps the old process serving if it fails.
 pub async fn rollback(state: Arc<ServerState>, app_id: &str, release_id: &str, actor: &str) -> Result<Deploy, ApiError> {
     let app = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("app not found"))?;
+    if app.kind != "app" {
+        return Err(ApiError::validation("game services are installed from /api/games, not via app deploys"));
+    }
     let release = state.db.get_release(release_id)?.ok_or_else(|| ApiError::not_found("release not found"))?;
     if release.app_id != app.id {
         return Err(ApiError::not_found("release not found for this app"));

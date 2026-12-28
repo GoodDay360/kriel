@@ -178,6 +178,20 @@ function mockFetch(input: RequestInfo | URL): Promise<Response> {
     );
   if (/\/api\/tokens/.test(url)) return Promise.resolve(response([]));
   if (/\/api\/fs\/list/.test(url)) return Promise.resolve(response({ path: null, parent: null, roots: ["/srv"], entries: [] }));
+  if (/\/api\/games\/meta/.test(url))
+    return Promise.resolve(
+      response({
+        games: [{ id: "minecraft", name: "Minecraft", description: "Minecraft Java Edition", loader: "fabric", available: true }],
+        roots: ["/srv/game-servers"],
+        default_root: "/srv/game-servers",
+        platform: "linux",
+        arch: "x86_64",
+        java_provider: "BellSoft Liberica JRE",
+        java_note: "Liberica",
+      }),
+    );
+  if (/\/api\/games\/minecraft\/versions/.test(url)) return Promise.resolve(response({ versions: [], recommended: null }));
+  if (/\/api\/games(\?|$)/.test(url)) return Promise.resolve(response([]));
   if (/\/api\/apps/.test(url)) return Promise.resolve(response([summary]));
   return Promise.resolve(response({}));
 }
@@ -315,7 +329,7 @@ describe("app smoke", () => {
     const settingsLinks = [...(sidebar?.querySelectorAll('a[href="/settings"]') ?? [])];
     expect(settingsLinks.length).toBe(1);
     await go("/apps/new");
-    expect(root.textContent).toContain("New app");
+    expect(root.textContent).toContain("New App Service");
     expect(root.textContent).toContain("Single executable");
     await go("/import/systemd");
     expect(root.textContent).toContain("Page not found");

@@ -57,16 +57,28 @@ impl AppState {
 pub enum ProxyMode {
     Tcp,
     Http,
+    Ws,
+    Udp,
 }
 impl ProxyMode {
     pub fn as_str(&self) -> &'static str {
         match self {
             ProxyMode::Tcp => "tcp",
             ProxyMode::Http => "http",
+            ProxyMode::Ws => "ws",
+            ProxyMode::Udp => "udp",
         }
     }
     pub fn from_db(s: &str) -> Self {
-        if s == "tcp" { ProxyMode::Tcp } else { ProxyMode::Http }
+        match s {
+            "tcp" => ProxyMode::Tcp,
+            "ws" => ProxyMode::Ws,
+            "udp" => ProxyMode::Udp,
+            _ => ProxyMode::Http,
+        }
+    }
+    pub fn is_http(self) -> bool {
+        matches!(self, ProxyMode::Http | ProxyMode::Ws)
     }
 }
 
@@ -483,6 +495,13 @@ pub struct HostPoint {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct DiskUsage {
+    pub mount: String,
+    pub used_bytes: u64,
+    pub total_bytes: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct HostLive {
     pub ts: i64,
     pub cpu_pct: f64,
@@ -495,6 +514,7 @@ pub struct HostLive {
     pub uptime_secs: u64,
     pub app_count: usize,
     pub running_count: usize,
+    pub disks: Vec<DiskUsage>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -718,6 +738,7 @@ pub struct ErrorEnvelope {
 #[derive(Clone, Debug)]
 pub struct AppRecord {
     pub id: String,
+    pub kind: String,
     pub name: String,
     pub public_port: u16,
     pub internal_port: u16,
@@ -787,4 +808,293 @@ pub struct SessionRecord {
 pub struct LimitsJson {
     pub memory_mb: Option<u64>,
     pub cpu_quota_pct: Option<u32>,
+}
+
+
+// ===================== Game services =====================
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct GameTypeInfo {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub loader: String,
+    pub available: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct GameMeta {
+    pub games: Vec<GameTypeInfo>,
+    pub roots: Vec<String>,
+    pub default_root: Option<String>,
+    pub backup_roots: Vec<String>,
+    pub default_backup_root: Option<String>,
+    pub platform: String,
+    pub arch: String,
+    pub java_provider: String,
+    pub java_note: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct McVersionInfo {
+    pub version: String,
+    pub stable: bool,
+    pub java_major: u32,
+    pub loader_version: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct McVersionsResponse {
+    pub versions: Vec<McVersionInfo>,
+    pub recommended: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct GameServerSummary {
+    pub id: String,
+    pub name: String,
+    pub game: String,
+    pub mc_version: String,
+    pub loader: String,
+    pub loader_version: Option<String>,
+    pub java_major: Option<u32>,
+    pub java_path: Option<String>,
+    pub server_dir: String,
+    pub install_state: String,
+    pub install_error: Option<String>,
+    pub memory_mb: u32,
+    pub xms_mb: u32,
+    pub custom_args: String,
+    pub public_port: u16,
+    pub internal_port: u16,
+    pub desired_state: DesiredState,
+    pub runtime: RuntimeStatus,
+    pub memory_bytes: u64,
+    pub cpu_pct: f64,
+    pub mods_count: usize,
+    pub backup_enabled: bool,
+    pub backup_interval_hours: u32,
+    pub backup_count: u32,
+    pub backup_root: Option<String>,
+    pub last_backup_at: Option<i64>,
+    pub last_backup_error: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct GameServerDetail {
+    #[serde(flatten)]
+    pub summary: GameServerSummary,
+    pub install_log: String,
+    pub motd: String,
+    pub accept_eula: bool,
+    pub data_dir_env: String,
+    pub app: AppDetail,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct GameCreate {
+    #[serde(default)]
+    pub game: Option<String>,
+    pub name: String,
+    #[serde(default)]
+    pub root: Option<String>,
+    pub mc_version: String,
+    #[serde(default)]
+    pub memory_mb: Option<u32>,
+    #[serde(default)]
+    pub public_port: Option<u16>,
+    #[serde(default)]
+    pub accept_eula: bool,
+    #[serde(default)]
+    pub motd: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct GameUpdate {
+    pub memory_mb: Option<u32>,
+    pub xms_mb: Option<u32>,
+    pub custom_args: Option<String>,
+    pub motd: Option<String>,
+    pub backup_enabled: Option<bool>,
+    pub backup_interval_hours: Option<u32>,
+    pub backup_count: Option<u32>,
+    pub backup_root: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct GameModInfo {
+    pub project_id: String,
+    pub slug: String,
+    pub title: String,
+    pub version_id: String,
+    pub version_number: String,
+    pub filename: String,
+    pub icon_url: Option<String>,
+    pub auto_update: bool,
+    pub installed_at: i64,
+    pub updated_at: i64,
+    pub update_available: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ModrinthSearchResult {
+    pub project_id: String,
+    pub slug: String,
+    pub title: String,
+    pub description: String,
+    pub icon_url: Option<String>,
+    pub downloads: u64,
+    pub author: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ModSearchResponse {
+    pub query: String,
+    pub results: Vec<ModrinthSearchResult>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ModInstallRequest {
+    pub project_id: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ModUpdateRequest {
+    #[serde(default)]
+    pub project_ids: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ModsUpdateResponse {
+    pub updated: Vec<String>,
+    pub failed: Vec<ModActionError>,
+    pub mods: Vec<GameModInfo>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ModActionError {
+    pub project_id: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ConsoleCommand {
+    pub command: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct GameFileEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified: Option<i64>,
+    pub editable: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct GameFileListing {
+    pub path: String,
+    pub parent: Option<String>,
+    pub server_dir: String,
+    pub entries: Vec<GameFileEntry>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct GameFileRead {
+    pub path: String,
+    pub content: String,
+    pub size: u64,
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct GameFileWrite {
+    pub path: String,
+    pub content: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct GameFilePath {
+    pub path: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct GameFileRename {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct GameFileExtract {
+    pub path: String,
+    #[serde(default)]
+    pub target: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct GameFileActionResponse {
+    pub path: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct GameBackupFile {
+    pub filename: String,
+    pub size: u64,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct GameBackupsResponse {
+    pub dir: String,
+    pub files: Vec<GameBackupFile>,
+    pub last_backup_at: Option<i64>,
+    pub last_backup_error: Option<String>,
+}
+
+
+#[derive(Clone, Debug)]
+pub struct GameRecord {
+    pub app_id: String,
+    pub game: String,
+    pub mc_version: String,
+    pub loader: String,
+    pub loader_version: Option<String>,
+    pub java_major: Option<u32>,
+    pub java_path: Option<String>,
+    pub server_dir: String,
+    pub install_state: String,
+    pub install_error: Option<String>,
+    pub install_log: String,
+    pub memory_mb: u32,
+    pub xms_mb: u32,
+    pub custom_args: String,
+    pub motd: String,
+    pub accept_eula: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub backup_enabled: bool,
+    pub backup_interval_hours: u32,
+    pub backup_count: u32,
+    pub backup_root: Option<String>,
+    pub last_backup_at: Option<i64>,
+    pub last_backup_error: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct GameModRecord {
+    pub app_id: String,
+    pub project_id: String,
+    pub slug: String,
+    pub title: String,
+    pub version_id: String,
+    pub version_number: String,
+    pub filename: String,
+    pub icon_url: Option<String>,
+    pub auto_update: bool,
+    pub installed_at: i64,
+    pub updated_at: i64,
 }

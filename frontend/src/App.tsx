@@ -14,6 +14,11 @@ import { LoginPage, SetupPage } from "./pages/Auth";
 import { OverviewPage } from "./pages/Overview";
 import { AppDetailPage } from "./pages/AppDetail";
 import { NewAppPage } from "./pages/NewApp";
+import { NewServicePage } from "./pages/NewService";
+import { GameNewPage } from "./pages/GameNew";
+import { GameLoaderPage } from "./pages/GameLoader";
+import { GameInstallPage } from "./pages/GameInstall";
+import { GameDetailPage } from "./pages/GameDetail";
 import { SettingsPage } from "./pages/Settings";
 import { Link } from "./components/Link";
 
@@ -168,8 +173,29 @@ function App(): any {
               <Match when={route().name === "overview"}>
                 <OverviewPage />
               </Match>
+              <Match when={route().name === "new-service"}>
+                <NewServicePage />
+              </Match>
               <Match when={route().name === "new-app"}>
                 <NewAppPage />
+              </Match>
+              <Match when={route().name === "game-new"}>
+                <GameNewPage />
+              </Match>
+              <Match when={route().name === "game-loader"}>
+                <Show when={route().name === "game-loader" ? (route() as { game: string }).game : undefined} keyed>
+                  {(game) => <GameLoaderPage game={game} />}
+                </Show>
+              </Match>
+              <Match when={route().name === "game-install"}>
+                <Show when={route().name === "game-install" ? (route() as { game: string; loader: string }) : undefined} keyed>
+                  {(r) => <GameInstallPage game={r.game} loader={r.loader} />}
+                </Show>
+              </Match>
+              <Match when={route().name === "game"}>
+                <Show when={route().name === "game" ? (route() as { id: string }).id : undefined} keyed>
+                  {(id) => <GameDetailPage id={id} />}
+                </Show>
               </Match>
               <Match when={route().name === "settings"}>
                 <SettingsPage />

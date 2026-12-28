@@ -35,6 +35,23 @@ pub fn init_tracing_file(config: &Config) -> Result<(), String> {
 pub async fn run_server(config: Config, shutdown: impl Future<Output = ()> + Send + 'static) -> Result<(), String> {
     let state = AppState::new(config.clone())?;
     state.manager.startup().await?;
+    // Any game install that was in progress when Kriel stopped cannot resume on its own.
+    if let Ok(games) = state.db.list_games() {
+        for g in games {
+            if g.install_state == "installing" || g.install_state == "pending" {
+                let _ = state.db.game_append_log(&g.app_id, "Installation was interrupted because Kriel restarted. Delete this server and create it again.");
+                let _ = state.db.game_set_install(&g.app_id, "failed", Some("installation interrupted by a Kriel restart"), None, None, None);
+            }
+        }
+    }
+    {
+        let st = state.clone();
+        tokio::spawn(async move { crate::game::auto_update_loop(st).await });
+    }
+    {
+        let st = state.clone();
+        tokio::spawn(async move { crate::game_backup::backup_loop(st).await });
+    }
     let bind_addr = config.server_addr();
     let listener = tokio::net::TcpListener::bind(bind_addr)
         .await

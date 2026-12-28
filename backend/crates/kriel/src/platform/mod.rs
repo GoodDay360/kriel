@@ -8,6 +8,9 @@
 #[cfg(unix)]
 mod unix;
 
+mod disks;
+pub use disks::list_disks;
+
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]

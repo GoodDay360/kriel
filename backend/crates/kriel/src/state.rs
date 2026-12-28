@@ -131,8 +131,9 @@ impl AppState {
 
     pub fn host_live(&self) -> HostLive {
         let hp = self.host_metrics.sample(&self.config.data_dir);
+        let disks = self.host_metrics.disks();
         let (apps, running) = self.manager.counts();
-        crate::metrics::host_point_to_live(&hp, apps, running, platform::host_uptime_secs())
+        crate::metrics::host_point_to_live(&hp, &disks, apps, running, platform::host_uptime_secs())
     }
 
     /// One-time firewall guidance for the dashboard and README surfaces.
