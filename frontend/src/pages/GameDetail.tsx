@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, Show, Switch, Match } from "solid-js";
 import { createMutation, createQuery, useQueryClient } from "@tanstack/solid-query";
 import { ApiError, errorMessage } from "../lib/api";
-import { deleteGame, getGame, restartGame, startGame, stopGame } from "../lib/endpoints";
+import { deleteGame, getGame, killGame, restartGame, startGame, stopGame } from "../lib/endpoints";
 import type { GameServerDetail } from "../lib/types";
 import { Link } from "../components/Link";
 import { Icon } from "../components/icons";
@@ -100,6 +100,23 @@ export function GameDetailPage(props: { id: string }): any {
     },
   }));
 
+  const killMut = createMutation(() => ({
+    mutationFn: () => killGame(props.id),
+    onMutate: () => {
+      qc.setQueryData<GameServerDetail>(["game", props.id], (old) =>
+        old ? { ...old, runtime: { ...old.runtime, state: "stopped", pid: null, reason: "killed by user" }, desired_state: "stopped" } : old,
+      );
+    },
+    onSuccess: (detail) => {
+      setDetail(detail);
+      toast.success(`${detail.name} killed`);
+    },
+    onError: (err) => {
+      toastError(err, "Could not kill server");
+      void gameQuery.refetch();
+    },
+  }));
+
   const deleteMut = createMutation(() => ({
     mutationFn: () => deleteGame(props.id),
     onSuccess: () => {
@@ -134,9 +151,15 @@ export function GameDetailPage(props: { id: string }): any {
       setManualRefreshing(false);
     }
   };
-  const busy = () => startMut.isPending || stopMut.isPending || restartMut.isPending;
+  const busy = () => startMut.isPending || stopMut.isPending || restartMut.isPending || killMut.isPending;
   const installed = () => game()?.install_state === "ready";
   const stopped = () => game()?.desired_state === "stopped";
+  const runtimeActive = () => {
+    const rt = game()?.runtime;
+    if (!rt) return false;
+    if (rt.pid) return true;
+    return !["stopped", "crashed", "asleep"].includes(rt.state);
+  };
   const address = () => {
     if (!game()) return "";
     const host = typeof window !== "undefined" ? window.location.hostname : "localhost";
@@ -151,6 +174,16 @@ export function GameDetailPage(props: { id: string }): any {
       danger: true,
     });
     if (ok) stopMut.mutate();
+  };
+  const confirmKill = async () => {
+    if (!game()) return;
+    const ok = await confirmDialog({
+      title: `Kill ${game()!.name}?`,
+      description: "Force-kills the server process immediately (SIGKILL). Unsaved world changes may be lost; use Stop first when possible.",
+      confirmLabel: "Kill server",
+      danger: true,
+    });
+    if (ok) killMut.mutate();
   };
 
   return (
@@ -220,9 +253,18 @@ export function GameDetailPage(props: { id: string }): any {
                     <Show
                       when={!stopped()}
                       fallback={
-                        <Button variant="primary" icon="play" loading={startMut.isPending} disabled={busy()} onClick={() => startMut.mutate()}>
-                          Start
-                        </Button>
+                        <Show
+                          when={runtimeActive()}
+                          fallback={
+                            <Button variant="primary" icon="play" loading={startMut.isPending} disabled={busy()} onClick={() => startMut.mutate()}>
+                              Start
+                            </Button>
+                          }
+                        >
+                          <Button variant="danger-solid" icon="x" loading={killMut.isPending} disabled={killMut.isPending} onClick={() => void confirmKill()}>
+                            Kill
+                          </Button>
+                        </Show>
                       }
                     >
                       <Button icon="stop" loading={stopMut.isPending} disabled={busy()} onClick={() => void confirmStop()}>
@@ -230,6 +272,9 @@ export function GameDetailPage(props: { id: string }): any {
                       </Button>
                       <Button variant="soft" icon="restart" loading={restartMut.isPending} disabled={busy()} onClick={() => restartMut.mutate()}>
                         Restart
+                      </Button>
+                      <Button variant="danger-solid" icon="x" loading={killMut.isPending} disabled={killMut.isPending} onClick={() => void confirmKill()}>
+                        Kill
                       </Button>
                     </Show>
                   </Show>

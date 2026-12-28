@@ -637,7 +637,7 @@ async fn run_pipeline_inner(state: &Arc<ServerState>, deploy_id: &str, app_id: &
         .map_err(|e| format!("could not start new release: {e}"))?;
     pipeline_log(state, deploy_id, format!("candidate process started (pid {})", candidate.pid)).await;
     let mut stopped_old_for_retry = false;
-    let ready_at = match mgr.wait_candidate_ready(&app, &candidate, candidate_port).await {
+    let ready_at = match mgr.wait_candidate_ready(&rt, &app, &candidate, candidate_port).await {
         Ok(t) => t,
         Err(e) => {
             mgr.stop_ctl(&rt, candidate.clone(), app.grace_secs.min(5)).await;
@@ -684,7 +684,7 @@ async fn run_pipeline_inner(state: &Arc<ServerState>, deploy_id: &str, app_id: &
                 }
             };
             pipeline_log(state, deploy_id, format!("replacement candidate started on internal port {candidate_port} (pid {})", retry.pid)).await;
-            match mgr.wait_candidate_ready(&app, &retry, candidate_port).await {
+            match mgr.wait_candidate_ready(&rt, &app, &retry, candidate_port).await {
                 Ok(t) => {
                     candidate = retry;
                     t

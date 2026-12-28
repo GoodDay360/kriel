@@ -165,6 +165,12 @@ pub fn signal_force(pid: u32, handle: &PlatformHandle) {
     }
 }
 
+/// Force-kill a process without a stored Job Object handle (e.g. recovered from a pid file).
+pub fn force_kill_pid(pid: u32) {
+    let handle = PlatformHandle { job: None };
+    signal_force(pid, &handle);
+}
+
 /// After the root process exits, terminate any descendants still left in the job.
 pub fn cleanup_after_exit(handle: &PlatformHandle) {
     if let Some(job) = &handle.job {

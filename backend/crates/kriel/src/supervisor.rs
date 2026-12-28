@@ -747,9 +747,12 @@ impl AppManager {
     }
 
     /// Wait until the internal port accepts TCP connections, or (when health_type is http) the
-    /// health path returns 2xx. Fails fast if the process exits or the start timeout elapses.
+    /// health path returns 2xx. Game servers also count as ready when Minecraft logs its
+    /// `Done (...)! For help, type "help"` line. Fails fast if the process exits or the start
+    /// timeout elapses.
     pub async fn wait_candidate_ready(
         &self,
+        rt: &Arc<AppRuntime>,
         app: &AppRecord,
         ctl: &Arc<ProcessCtl>,
         port: u16,
@@ -776,6 +779,9 @@ impl AppManager {
                     info.code.map(|c| format!("exit code {c}")).unwrap_or_else(|| "killed by signal".into())
                 ));
             }
+            if app.kind == "game" && Self::game_log_reports_ready(rt, ctl.started_at) {
+                return Ok(now_ms());
+            }
             let probe_timeout = app.health_timeout_secs.clamp(1, 3);
             if Self::probe_once(port, probe_type, app.health_path.as_deref(), probe_timeout).await {
                 return Ok(now_ms());
@@ -792,6 +798,14 @@ impl AppManager {
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+    }
+
+    /// Minecraft prints `Done (0.266s)! For help, type "help"` once the server is accepting players.
+    fn game_log_reports_ready(rt: &Arc<AppRuntime>, since_ms: i64) -> bool {
+        rt.logs
+            .tail(Some("stdout"), Some("Done ("), 50, None)
+            .iter()
+            .any(|l| l.ts >= since_ms && l.line.contains("For help, type"))
     }
 
     pub async fn stop_ctl(&self, rt: &Arc<AppRuntime>, ctl: Arc<ProcessCtl>, grace_secs: u32) {
@@ -854,10 +868,103 @@ impl AppManager {
 
     async fn stop_ctl_for_app(&self, rt: &Arc<AppRuntime>, ctl: Arc<ProcessCtl>, grace_secs: u32, app: &AppRecord) {
         if app.kind == "game" {
-            self.stop_ctl_graceful_only(rt, ctl).await;
+            self.stop_ctl_game(rt, ctl, grace_secs).await;
         } else {
             self.stop_ctl(rt, ctl, grace_secs).await;
         }
+    }
+
+    async fn wait_ctl_exit(ctl: &Arc<ProcessCtl>, secs: u64) -> bool {
+        let mut rx = ctl.exit_rx.clone();
+        if rx.borrow().is_some() {
+            return true;
+        }
+        let wait = async {
+            loop {
+                if rx.borrow().is_some() {
+                    return;
+                }
+                if rx.changed().await.is_err() {
+                    return;
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(secs.max(1)), wait).await.is_ok()
+    }
+
+    /// Stop a game server cleanly: ask Minecraft to stop over console (so it saves the world),
+    /// then fall back to SIGTERM and finally SIGKILL if it still refuses to exit.
+    pub async fn stop_ctl_game(&self, rt: &Arc<AppRuntime>, ctl: Arc<ProcessCtl>, grace_secs: u32) {
+        ctl.intentional.store(true, Ordering::SeqCst);
+        let pid = ctl.pid;
+        tracing::info!("[{}] stopping pid {pid}; asking game server to stop (grace {}s)", rt.app_id, grace_secs);
+        {
+            let mut guard = ctl.stdin.lock().await;
+            if let Some(stdin) = guard.as_mut() {
+                let _ = tokio::time::timeout(Duration::from_secs(2), async {
+                    let _ = stdin.write_all(b"stop\n").await;
+                    let _ = stdin.flush().await;
+                })
+                .await;
+            }
+        }
+        if !Self::wait_ctl_exit(&ctl, grace_secs.max(1) as u64).await {
+            tracing::warn!("[{}] pid {pid} did not exit after console stop; sending SIGTERM", rt.app_id);
+            platform::signal_graceful(pid, &ctl.platform);
+            if !Self::wait_ctl_exit(&ctl, 5).await {
+                tracing::warn!("[{}] pid {pid} did not exit after SIGTERM; force killing (SIGKILL)", rt.app_id);
+                platform::signal_force(pid, &ctl.platform);
+                let _ = Self::wait_ctl_exit(&ctl, 5).await;
+            }
+        }
+        platform::cleanup_after_exit(&ctl.platform);
+    }
+
+    /// Force-kill the current process immediately without waiting on the lifecycle op lock,
+    /// so it also works while a stop/start is stuck. Marks the app stopped.
+    pub async fn kill_app(self: &Arc<Self>, app_id: &str) -> Result<(), ApiError> {
+        let state = self.state()?;
+        let rt = self.get_runtime(app_id).ok_or_else(|| ApiError::not_found("app not found"))?;
+        let app = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("app not found"))?;
+        state.db.set_desired_state(app_id, DesiredState::Stopped)?;
+        {
+            let mut inner = rt.inner.write().unwrap_or_else(|e| e.into_inner());
+            inner.crash_loop = false;
+            inner.restart_window.clear();
+            inner.restart_epoch = inner.restart_epoch.wrapping_add(1);
+        }
+        if let Some(ctl) = self.take_current_process(&rt) {
+            ctl.intentional.store(true, Ordering::SeqCst);
+            tracing::warn!("[{}] force killing pid {} (killed by user)", app.name, ctl.pid);
+            platform::signal_force(ctl.pid, &ctl.platform);
+            let _ = Self::wait_ctl_exit(&ctl, 5).await;
+            platform::cleanup_after_exit(&ctl.platform);
+        }
+        // A stop/start may have moved the ProcessCtl out of the runtime while waiting on it.
+        if app.kind == "game" {
+            let pf = game_pid_file(&state, app_id);
+            if let Ok(text) = std::fs::read_to_string(&pf) {
+                if let Ok(pid) = text.trim().parse::<u32>() {
+                    if platform::process_alive(pid) {
+                        tracing::warn!("[{}] force killing pid {pid} from pid file (killed by user)", app.name);
+                        platform::force_kill_pid(pid);
+                        for _ in 0..50 {
+                            if !platform::process_alive(pid) {
+                                break;
+                            }
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                        }
+                    }
+                }
+                let _ = std::fs::remove_file(&pf);
+            }
+        }
+        rt.metrics.clear_process();
+        rt.process_sampler.lock().unwrap_or_else(|e| e.into_inner()).reset();
+        Self::clear_status_for_stop(&rt);
+        rt.target_port.store(app.internal_port, Ordering::Relaxed);
+        self.set_state(&rt, AppState::Stopped, Some("killed by user".into()));
+        Ok(())
     }
 
     /// After a Kriel restart, a previous Minecraft process may still be shutting down.
@@ -921,6 +1028,9 @@ impl AppManager {
             return Ok(());
         }
         self.wait_for_old_game_process(state, app).await;
+        if state.db.get_app(&app.id).ok().flatten().map(|a| a.desired_state) != Some(DesiredState::Running) {
+            return Err("start cancelled: app was stopped or killed".into());
+        }
         let reason = match trigger {
             StartTrigger::Wake => "cold start: request waiting",
             StartTrigger::Manual => "start requested",
@@ -948,7 +1058,7 @@ impl AppManager {
             inner.status.started_at = Some(ctl.started_at);
         }
         rt.target_port.store(app.internal_port, Ordering::Relaxed);
-        match self.wait_candidate_ready(app, &ctl, app.internal_port).await {
+        match self.wait_candidate_ready(rt, app, &ctl, app.internal_port).await {
             Ok(ready_at) => {
                 let cold = (ready_at - ctl.started_at).max(0) as u64;
                 let new_state = if app.health_type == HealthType::None { AppState::Running } else { AppState::Healthy };
@@ -1023,9 +1133,7 @@ impl AppManager {
             Err(e) => {
                 let desc = format!("restart failed: {e}");
                 tracing::warn!("[{}] {desc}", app.name);
-                self.set_state(&rt, AppState::Crashed, Some(desc));
-                let policy = app.restart_policy;
-                self.schedule_restart(&state, &rt, &app, policy != RestartPolicy::Never, &format!("start failed: {e}"));
+                self.record_start_failure(&state, &rt, &app, format!("start failed: {e}"), "app.start_failed");
                 Err(())
             }
         }
@@ -1129,6 +1237,29 @@ impl AppManager {
 
     // ---------------- public lifecycle API used by handlers / proxy ----------------
 
+    /// Record a failed start. If the operator stopped or killed the app while it was starting,
+    /// leave it Stopped and do not mark it crashed or schedule a restart.
+    fn record_start_failure(
+        self: &Arc<Self>,
+        state: &Arc<ServerState>,
+        rt: &Arc<AppRuntime>,
+        app: &AppRecord,
+        desc: String,
+        audit_action: &str,
+    ) {
+        let desired = state.db.get_app(&app.id).ok().flatten().map(|a| a.desired_state);
+        if desired != Some(DesiredState::Running) {
+            Self::clear_status_for_stop(rt);
+            rt.target_port.store(app.internal_port, Ordering::Relaxed);
+            self.set_state(rt, AppState::Stopped, Some("start cancelled: app was stopped or killed".into()));
+            return;
+        }
+        self.set_state(rt, AppState::Crashed, Some(desc.clone()));
+        state.audit("system", audit_action, &app.id, &desc);
+        let allowed = app.restart_policy != RestartPolicy::Never;
+        self.schedule_restart(state, rt, app, allowed, &desc);
+    }
+
     /// Ensure the app is awake and ready. Concurrent cold-start callers coalesce on one startup.
     pub async fn ensure_awake(self: &Arc<Self>, app_id: &str) -> Result<Arc<AppRuntime>, ApiError> {
         let rt = self.get_runtime(app_id).ok_or_else(|| ApiError::not_found("app not found"))?;
@@ -1166,10 +1297,7 @@ impl AppManager {
             Ok(()) => Ok(()),
             Err(e) => {
                 let desc = format!("start failed: {e}");
-                self.set_state(&rt, AppState::Crashed, Some(desc.clone()));
-                state.audit("system", "app.start_failed", app_id, &e);
-                let allowed = app.restart_policy != RestartPolicy::Never;
-                self.schedule_restart(&state, &rt, &app, allowed, &desc);
+                self.record_start_failure(&state, &rt, &app, desc.clone(), "app.start_failed");
                 Err(ApiError::new(axum::http::StatusCode::SERVICE_UNAVAILABLE, "start_failed", desc))
             }
         };
@@ -1199,10 +1327,7 @@ impl AppManager {
             Ok(()) => Ok(()),
             Err(e) => {
                 let desc = format!("start failed: {e}");
-                self.set_state(&rt, AppState::Crashed, Some(desc.clone()));
-                state.audit("system", "app.start_failed", app_id, &e);
-                let allowed = app.restart_policy != RestartPolicy::Never;
-                self.schedule_restart(&state, &rt, &app, allowed, &desc);
+                self.record_start_failure(&state, &rt, &app, desc.clone(), "app.start_failed");
                 Err(ApiError::new(axum::http::StatusCode::SERVICE_UNAVAILABLE, "start_failed", desc))
             }
         }
@@ -1257,10 +1382,7 @@ impl AppManager {
             Ok(()) => Ok(()),
             Err(e) => {
                 let desc = format!("restart failed: {e}");
-                self.set_state(&rt, AppState::Crashed, Some(desc.clone()));
-                state.audit("system", "app.start_failed", app_id, &e);
-                let allowed = app.restart_policy != RestartPolicy::Never;
-                self.schedule_restart(&state, &rt, &app, allowed, &desc);
+                self.record_start_failure(&state, &rt, &app, desc.clone(), "app.start_failed");
                 Err(ApiError::new(axum::http::StatusCode::SERVICE_UNAVAILABLE, "start_failed", desc))
             }
         }
@@ -1297,9 +1419,7 @@ impl AppManager {
             Ok(()) => Ok(()),
             Err(e) => {
                 let desc = format!("restart failed: {e}");
-                self.set_state(&rt, AppState::Crashed, Some(desc.clone()));
-                let allowed = app.restart_policy != RestartPolicy::Never;
-                self.schedule_restart(&state, &rt, &app, allowed, &desc);
+                self.record_start_failure(&state, &rt, &app, desc.clone(), "app.start_failed");
                 Err(desc)
             }
         }
@@ -1346,9 +1466,7 @@ impl AppManager {
                 rt.target_port.store(new.internal_port, Ordering::Relaxed);
                 if let Err(e) = self.start_locked(state, new, &rt, StartTrigger::Manual).await {
                     let desc = format!("settings applied, but app failed to restart: {e}");
-                    self.set_state(&rt, AppState::Crashed, Some(desc.clone()));
-                    let allowed = new.restart_policy != RestartPolicy::Never;
-                    self.schedule_restart(state, &rt, new, allowed, &desc);
+                    self.record_start_failure(state, &rt, new, desc, "app.start_failed");
                     return Ok(());
                 }
             }

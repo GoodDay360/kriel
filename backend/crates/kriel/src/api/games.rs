@@ -63,6 +63,7 @@ pub fn routes() -> Router<Arc<ServerState>> {
         .route("/games/{id}/start", post(start_game))
         .route("/games/{id}/stop", post(stop_game))
         .route("/games/{id}/restart", post(restart_game))
+        .route("/games/{id}/kill", post(kill_game))
         .route("/games/{id}/console", post(send_console))
         .route("/games/{id}/backups", get(list_backups).post(run_backup))
         .route("/games/{id}/backups/{filename}", delete(delete_backup))
@@ -156,6 +157,14 @@ async fn restart_game(State(state): State<Arc<ServerState>>, Path(id): Path<Stri
     ensure_installed(&state, &id).await?;
     state.manager.restart_app(&id).await?;
     state.audit(&auth.actor, "game.restarted", &id, "");
+    Ok(Json(game::detail(&state, &id)?))
+}
+
+async fn kill_game(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx) -> Result<Json<GameServerDetail>, ApiError> {
+    require_admin(&auth)?;
+    state.db.get_game(&id)?.ok_or_else(|| ApiError::not_found("game server not found"))?;
+    state.manager.kill_app(&id).await?;
+    state.audit(&auth.actor, "game.killed", &id, "");
     Ok(Json(game::detail(&state, &id)?))
 }
 

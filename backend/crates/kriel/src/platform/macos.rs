@@ -37,6 +37,10 @@ pub fn signal_graceful(pid: u32, _handle: &PlatformHandle) {
 pub fn signal_force(pid: u32, _handle: &PlatformHandle) {
     super::unix::signal_force(pid);
 }
+/// Force-kill a process group without a stored platform handle (e.g. recovered from a pid file).
+pub fn force_kill_pid(pid: u32) {
+    super::unix::signal_force(pid);
+}
 pub fn cleanup_after_exit(_handle: &PlatformHandle) {}
 
 pub fn validate_run_as_user(name: &str) -> Result<(), String> {
