@@ -894,7 +894,7 @@ pub async fn stream_events(State(state): State<Arc<ServerState>>, _auth: AuthCtx
     let mut shutdown_rx = state.shutdown_tx.subscribe();
     let state2 = state.clone();
     let snapshot = move |st: &Arc<ServerState>| -> String {
-        let apps = st.db.list_apps().unwrap_or_default();
+        let apps = st.db.list_apps_kind("app").unwrap_or_default();
         let summaries: Vec<AppSummary> = apps.iter().map(|a| st.manager.app_summary(st, a)).collect();
         let host = st.host_live();
         serde_json::to_string(&json!({ "host": host, "apps": summaries })).unwrap_or_else(|_| "{}".into())
