@@ -1,4 +1,5 @@
 //! Modrinth integration for Minecraft Fabric servers: search, install, list and update mods.
+//! Easy Horizon Server uses Horizon wasm mods, not Modrinth Fabric jars.
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -116,6 +117,9 @@ fn load_game(state: &ServerState, app_id: &str) -> Result<(GameRecord, AppRecord
     let (game, app) = game::load_pair(state, app_id)?;
     if game.install_state != "ready" {
         return Err(ApiError::validation("wait for the Minecraft server installation to finish before managing mods"));
+    }
+    if game.loader != game::LOADER_FABRIC {
+        return Err(ApiError::validation("Modrinth mods are only supported on Fabric servers"));
     }
     Ok((game, app))
 }

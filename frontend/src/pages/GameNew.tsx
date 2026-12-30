@@ -21,7 +21,7 @@ export function GameNewPage(): any {
           </Link>
         }
         title="Game Service"
-        subtitle="Pick a game. Kriel sets up Java, Fabric, mods and the server files."
+        subtitle="Pick a game. Kriel sets up the server software, files, console and file browser."
       />
       <Show when={metaQuery.isPending}>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -57,7 +57,7 @@ export function GameNewPage(): any {
                     <span class="font-semibold text-[15px]">{g.name}</span>
                     <span class="badge">Java Edition</span>
                     <Show when={g.available}>
-                      <span class="badge badge-accent">Fabric</span>
+                      <span class="badge badge-accent">Fabric or Easy Horizon</span>
                     </Show>
                   </span>
                   <span class="block hint mt-1.5">{g.description}</span>

@@ -464,6 +464,10 @@ pub fn import_world(state: &ServerState, app_id: &str, zip_path: &Path, world_na
     }
     let name = sanitize_world_name(world_name)?;
     let (_, root) = server_root(state, app_id)?;
+    let world_root = crate::game::game_world_root(&game_rec, &root);
+    if world_root != root && !world_root.starts_with(&root) {
+        return Err(ApiError::forbidden("world folder resolves outside the server folder"));
+    }
     let staging = root.join(format!(".kriel-world-{}", crate::crypto::random_id("tmp")));
     fs::create_dir_all(&staging).map_err(|e| ApiError::internal(format!("cannot create staging folder: {e}")))?;
     let cleanup = |staging: &Path| {
@@ -496,8 +500,8 @@ pub fn import_world(state: &ServerState, app_id: &str, zip_path: &Path, world_na
         cleanup(&staging);
         return Err(ApiError::validation("this .zip does not look like a Minecraft world (level.dat not found)"));
     }
-    let target = root.join(&name);
-    if target == root {
+    let target = world_root.join(&name);
+    if target == root || target == world_root {
         cleanup(&staging);
         return Err(ApiError::validation("invalid world folder name"));
     }
@@ -523,9 +527,13 @@ pub fn import_world(state: &ServerState, app_id: &str, zip_path: &Path, world_na
     }
     cleanup(&staging);
     let _ = fs::remove_file(target.join("session.lock"));
-    set_level_name(&root, &name);
-    Ok(GameFileActionResponse {
-        path: name.clone(),
-        message: format!("World uploaded and extracted to {name}/; level-name set to {name}"),
-    })
+    let message = if game_rec.loader == crate::game::LOADER_EASY_HORIZON {
+        crate::game::set_easy_horizon_world_name(&root, &name)
+            .map_err(|e| ApiError::internal(format!("cannot update server.toml: {e}")))?;
+        format!("World uploaded and extracted to {name}/; server.toml world name set to {name}")
+    } else {
+        set_level_name(&root, &name);
+        format!("World uploaded and extracted to {name}/; level-name set to {name}")
+    };
+    Ok(GameFileActionResponse { path: name.clone(), message })
 }

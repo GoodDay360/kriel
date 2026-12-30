@@ -828,14 +828,14 @@ impl Db {
 
     pub fn update_game(&self, g: &GameRecord) -> rusqlite::Result<()> {
         self.lock()?.execute(
-            "UPDATE game_servers SET loader_version=?2, java_major=?3, java_path=?4, install_state=?5, install_error=?6, install_log=?7,
+            "UPDATE game_servers SET mc_version=?20, loader_version=?2, java_major=?3, java_path=?4, install_state=?5, install_error=?6, install_log=?7,
              memory_mb=?8, motd=?9, accept_eula=?10, updated_at=?11, backup_enabled=?12, backup_interval_hours=?13,
              backup_count=?14, backup_root=?15, last_backup_at=?16, last_backup_error=?17, xms_mb=?18, custom_args=?19 WHERE app_id=?1",
             params![
                 g.app_id, g.loader_version, g.java_major, g.java_path, g.install_state, g.install_error, g.install_log,
                 g.memory_mb, g.motd, g.accept_eula as i64, g.updated_at,
                 g.backup_enabled as i64, g.backup_interval_hours, g.backup_count, g.backup_root, g.last_backup_at, g.last_backup_error,
-                g.xms_mb, g.custom_args
+                g.xms_mb, g.custom_args, g.mc_version
             ],
         )?;
         Ok(())

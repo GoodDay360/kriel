@@ -41,10 +41,20 @@ export function GameDetailPage(props: { id: string }): any {
   }));
 
   const game = () => gameQuery.data;
+  const isEasyHorizon = () => game()?.loader === "easy-horizon";
+  const loaderLabel = () => {
+    const g = game();
+    if (!g) return "";
+    if (g.loader === "easy-horizon") return "Easy Horizon";
+    return `Fabric${g.loader_version ? ` ${g.loader_version}` : ""}`;
+  };
+  const tabs = () => (isEasyHorizon() ? GAME_TABS.filter((t) => t.id !== "mods") : GAME_TABS);
   const [manualRefreshing, setManualRefreshing] = createSignal(false);
   const activeTab = createMemo<GameTab>(() => {
     const r = location().route;
-    return r.name === "game" ? r.tab : "console";
+    const tab = r.name === "game" ? r.tab : "console";
+    if (tab === "mods" && isEasyHorizon()) return "console";
+    return tab;
   });
   const goTab = (tab: GameTab) => {
     navigate(tab === "console" ? `/games/${encodeURIComponent(props.id)}` : `/games/${encodeURIComponent(props.id)}?tab=${tab}`);
@@ -238,7 +248,7 @@ export function GameDetailPage(props: { id: string }): any {
                   </div>
                   <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 mt-1.5 text-[12.5px]">
                     <span class="badge">Minecraft {detail().mc_version}</span>
-                    <span class="badge badge-accent">Fabric{detail().loader_version ? ` ${detail().loader_version}` : ""}</span>
+                    <span class="badge badge-accent">{loaderLabel()}</span>
                     <Show when={detail().java_major}>
                       <span class="badge">Java {detail().java_major}</span>
                     </Show>
@@ -313,7 +323,9 @@ export function GameDetailPage(props: { id: string }): any {
                     <div class="callout callout-info">
                       <Icon name="info" size={15} class="mt-0.5 shrink-0" />
                       <div class="hint">
-                        Kriel is setting up Java, Fabric {detail().mc_version} and the server files in{" "}
+                        {isEasyHorizon()
+                          ? `Kriel is downloading Easy Horizon Server for Minecraft ${detail().mc_version} and preparing the server files in `
+                          : `Kriel is setting up Java, Fabric ${detail().mc_version} and the server files in `}
                         <span class="mono break-all">{detail().server_dir}</span>. This page refreshes on its own.
                       </div>
                     </div>
@@ -340,7 +352,7 @@ export function GameDetailPage(props: { id: string }): any {
 
             <Show when={installed()}>
               <div class="tabs-list mb-4" role="tablist" aria-label="Game server sections">
-                <For each={GAME_TABS}>
+                <For each={tabs()}>
                   {(t) => (
                     <button
                       type="button"

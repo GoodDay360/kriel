@@ -47,7 +47,7 @@ export function NewServicePage(): any {
             <span class="min-w-0">
               <span class="block font-semibold text-[14px]">Game Service</span>
               <span class="block hint mt-1">
-                Install a Minecraft Java server. Kriel sets up Java, Fabric, mods, the console and the file browser.
+                Install a Minecraft Java server. Pick Fabric (with Java and mods) or Easy Horizon (Rust, no Java).
               </span>
             </span>
           </button>

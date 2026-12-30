@@ -23,6 +23,13 @@ use crate::state::AppState as ServerState;
 use crate::urlfetch;
 
 pub const GAME_MINECRAFT: &str = "minecraft";
+pub const LOADER_FABRIC: &str = "fabric";
+pub const LOADER_EASY_HORIZON: &str = "easy-horizon";
+pub const EASY_HORIZON_MC_VERSION: &str = "26.4.1";
+const EASY_HORIZON_SERVER_NAME: &str = "server";
+const EASY_HORIZON_SCRIPT_URL: &str = "https://raw.githubusercontent.com/GoodDay360/easy-horizon-server/main/horizon-server";
+const EASY_HORIZON_SCRIPT_MAX: u64 = 2 * 1024 * 1024;
+const EASY_HORIZON_INSTALL_TIMEOUT_SECS: u64 = 30 * 60;
 const MAX_JAVA_DOWNLOAD: u64 = 768 * 1024 * 1024;
 const FABRIC_INSTALL_TIMEOUT_SECS: u64 = 15 * 60;
 const MAX_JSON_BYTES: u64 = 16 * 1024 * 1024;
@@ -82,6 +89,180 @@ pub fn validate_mc_version(v: &str) -> Result<String, ApiError> {
         return Err(ApiError::validation("invalid Minecraft version"));
     }
     Ok(v.to_string())
+}
+
+pub fn validate_loader_version(v: &str) -> Result<String, ApiError> {
+    let v = v.trim();
+    if v.is_empty() || v.len() > 64 {
+        return Err(ApiError::validation("Fabric loader version is required"));
+    }
+    if !v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-')) {
+        return Err(ApiError::validation("invalid Fabric loader version"));
+    }
+    Ok(v.to_string())
+}
+
+pub fn validate_server_software(v: &str) -> Result<String, ApiError> {
+    let s = v.trim().to_ascii_lowercase();
+    match s.as_str() {
+        "" => Ok(LOADER_FABRIC.to_string()),
+        LOADER_FABRIC | LOADER_EASY_HORIZON => Ok(s),
+        _ => Err(ApiError::validation(format!("unsupported server software '{v}' (use 'fabric' or 'easy-horizon')"))),
+    }
+}
+
+/// Easy Horizon Server currently publishes an armv7 Linux build only.
+pub fn easy_horizon_supported() -> bool {
+    std::env::consts::OS == "linux" && std::env::consts::ARCH == "arm"
+}
+
+pub fn easy_horizon_data_dir(server_dir: &Path) -> PathBuf {
+    server_dir.join("horizon-server-data")
+}
+
+pub fn easy_horizon_server_dir(server_dir: &Path) -> PathBuf {
+    easy_horizon_data_dir(server_dir).join("servers").join(EASY_HORIZON_SERVER_NAME)
+}
+
+pub fn build_easy_horizon_args() -> String {
+    format!("horizon-server start --name {EASY_HORIZON_SERVER_NAME} --accept-eula --port {{port}}")
+}
+
+/// Folder that holds the world folders: the server folder for Fabric, or the Easy Horizon
+/// server's own folder under horizon-server-data/servers/server.
+pub fn game_world_root(game: &GameRecord, server_dir: &Path) -> PathBuf {
+    if game.loader == LOADER_EASY_HORIZON {
+        easy_horizon_server_dir(server_dir)
+    } else {
+        server_dir.to_path_buf()
+    }
+}
+
+pub fn game_world_name(game: &GameRecord, server_dir: &Path) -> String {
+    if game.loader == LOADER_EASY_HORIZON {
+        let path = easy_horizon_server_dir(server_dir).join("server.toml");
+        let text = fs::read_to_string(path).unwrap_or_default();
+        if let Some(name) = toml_get_string(&text, "world", "name") {
+            if !name.trim().is_empty() {
+                return name;
+            }
+        }
+        return "world".into();
+    }
+    let props = fs::read_to_string(server_dir.join("server.properties")).unwrap_or_default();
+    for line in props.lines() {
+        if let Some(v) = line.trim().strip_prefix("level-name=") {
+            let v = v.trim();
+            if !v.is_empty() {
+                return v.to_string();
+            }
+        }
+    }
+    "world".into()
+}
+
+fn toml_parse_basic_string(raw: &str) -> Option<String> {
+    let raw = raw.trim_start();
+    if !raw.starts_with('"') {
+        return None;
+    }
+    let mut out = String::new();
+    let mut chars = raw[1..].chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => match chars.next()? {
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                other => out.push(other),
+            },
+            _ => out.push(c),
+        }
+    }
+    None
+}
+
+fn toml_section_line_range(lines: &[String], section: &str) -> Option<(usize, usize)> {
+    let mut start = None;
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim();
+        if t.starts_with('[') && t.ends_with(']') {
+            let name = t[1..t.len() - 1].trim();
+            if start.is_some() && name != section {
+                return Some((start.unwrap(), i));
+            }
+            if name == section && start.is_none() {
+                start = Some(i);
+            }
+        }
+    }
+    start.map(|s| (s, lines.len()))
+}
+
+fn toml_get_string(text: &str, section: &str, key: &str) -> Option<String> {
+    let lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let (start, end) = toml_section_line_range(&lines, section)?;
+    for line in &lines[start + 1..end] {
+        let t = line.trim();
+        if let Some((k, v)) = t.split_once('=') {
+            if k.trim() == key {
+                return toml_parse_basic_string(v.trim());
+            }
+        }
+    }
+    None
+}
+
+fn toml_set_string(text: &str, section: &str, key: &str, value: &str) -> String {
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let encoded = serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string());
+    let mut replaced = false;
+    if let Some((start, end)) = toml_section_line_range(&lines, section) {
+        for line in &mut lines[start + 1..end] {
+            let t = line.trim();
+            if let Some((k, _)) = t.split_once('=') {
+                if k.trim() == key {
+                    *line = format!("{key} = {encoded}");
+                    replaced = true;
+                    break;
+                }
+            }
+        }
+        if !replaced {
+            let mut insert_at = end;
+            while insert_at > start + 1 && lines[insert_at - 1].trim().is_empty() {
+                insert_at -= 1;
+            }
+            lines.insert(insert_at, format!("{key} = {encoded}"));
+        }
+    } else {
+        if !lines.is_empty() && !lines.last().map(|l| l.trim().is_empty()).unwrap_or(true) {
+            lines.push(String::new());
+        }
+        lines.push(format!("[{section}]"));
+        lines.push(format!("{key} = {encoded}"));
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
+fn write_easy_horizon_toml_string(server_dir: &Path, section: &str, key: &str, value: &str) -> Result<(), String> {
+    let path = easy_horizon_server_dir(server_dir).join("server.toml");
+    let text = fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let updated = toml_set_string(&text, section, key, value);
+    fs::write(&path, updated).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+pub fn set_easy_horizon_motd(server_dir: &Path, motd: &str) -> Result<(), String> {
+    write_easy_horizon_toml_string(server_dir, "server", "motd", motd)
+}
+
+pub fn set_easy_horizon_world_name(server_dir: &Path, name: &str) -> Result<(), String> {
+    write_easy_horizon_toml_string(server_dir, "world", "name", name)
 }
 
 pub fn java_major_heuristic(mc_version: &str) -> u32 {
@@ -311,8 +492,8 @@ pub fn game_meta(state: &ServerState) -> GameMeta {
         games: vec![GameTypeInfo {
             id: GAME_MINECRAFT.into(),
             name: "Minecraft".into(),
-            description: "Minecraft Java Edition. Kriel sets up Fabric and Java, and gives you Modrinth mods plus full file access.".into(),
-            loader: "fabric".into(),
+            description: "Minecraft Java Edition. Pick Fabric (with Java and Modrinth mods) or Easy Horizon Server (Rust, no Java).".into(),
+            loader: LOADER_FABRIC.into(),
             available: true,
         }],
         default_root: roots.first().cloned(),
@@ -395,27 +576,50 @@ async fn mojang_java_major(mc_version: &str) -> Option<u32> {
     detail.get("javaVersion")?.get("majorVersion")?.as_u64().map(|v| v as u32)
 }
 
-async fn latest_loader_version(mc_version: &str) -> Result<String, ApiError> {
+async fn fetch_loader_versions(mc_version: &str) -> Result<Vec<LoaderVersionInfo>, ApiError> {
     let url = format!("https://meta.fabricmc.net/v2/versions/loader/{}", encode_component(mc_version));
     let arr = get_json(&url).await?;
     let Some(list) = arr.as_array() else {
         return Err(ApiError::validation(format!("no Fabric loader found for Minecraft {mc_version}")));
     };
-    if list.is_empty() {
-        return Err(ApiError::validation(format!("Minecraft {mc_version} is not supported by Fabric yet")));
-    }
-    let mut fallback: Option<String> = None;
+    let mut versions = Vec::new();
     for item in list {
         let Some(ver) = item.get("loader").and_then(|l| l.get("version")).and_then(|v| v.as_str()) else { continue };
-        if fallback.is_none() {
-            fallback = Some(ver.to_string());
-        }
         let stable = item.get("loader").and_then(|l| l.get("stable")).and_then(|v| v.as_bool()).unwrap_or(true);
-        if stable {
-            return Ok(ver.to_string());
-        }
+        versions.push(LoaderVersionInfo { version: ver.to_string(), stable });
     }
-    fallback.ok_or_else(|| ApiError::validation(format!("no Fabric loader found for Minecraft {mc_version}")))
+    if versions.is_empty() {
+        return Err(ApiError::validation(format!("Minecraft {mc_version} is not supported by Fabric yet")));
+    }
+    Ok(versions)
+}
+
+async fn latest_loader_version(mc_version: &str) -> Result<String, ApiError> {
+    let list = fetch_loader_versions(mc_version).await?;
+    Ok(list
+        .iter()
+        .find(|v| v.stable)
+        .or_else(|| list.first())
+        .map(|v| v.version.clone())
+        .unwrap_or_default())
+}
+
+pub async fn loader_versions(mc_version: &str) -> Result<LoaderVersionsResponse, ApiError> {
+    let mc = validate_mc_version(mc_version)?;
+    let versions = fetch_loader_versions(&mc).await?;
+    Ok(LoaderVersionsResponse { versions })
+}
+
+async fn resolve_loader_version(mc_version: &str, requested: Option<&str>) -> Result<String, ApiError> {
+    if let Some(req) = requested.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        let v = validate_loader_version(req)?;
+        let list = fetch_loader_versions(mc_version).await?;
+        if !list.iter().any(|l| l.version == v) {
+            return Err(ApiError::validation(format!("Fabric loader {v} is not available for Minecraft {mc_version}")));
+        }
+        return Ok(v);
+    }
+    latest_loader_version(mc_version).await
 }
 
 struct BellSoftTarget {
@@ -733,9 +937,9 @@ fn write_initial_server_files(server_dir: &Path, game: &GameRecord, app: &AppRec
     Ok(())
 }
 
-async fn run_install(state: Arc<ServerState>, app_id: String) {
+async fn run_install(state: Arc<ServerState>, app_id: String, start_after: bool) {
     let started_dir = state.db.get_game(&app_id).ok().flatten().map(|g| g.server_dir);
-    let res = install_inner(&state, &app_id).await;
+    let res = install_inner(&state, &app_id, start_after).await;
     if let Err(e) = res {
         if state.db.get_app(&app_id).ok().flatten().is_none() {
             // The game server was deleted while the install task was running.
@@ -761,11 +965,209 @@ fn remove_server_dir_if_allowed(state: &ServerState, server_dir: &str) {
     }
 }
 
-async fn install_inner(state: &Arc<ServerState>, app_id: &str) -> Result<(), ApiError> {
+async fn run_install_command(
+    state: &Arc<ServerState>,
+    app_id: &str,
+    cmd: &mut tokio::process::Command,
+    timeout_secs: u64,
+    timeout_label: &str,
+    spawn_label: &str,
+) -> Result<std::process::Output, ApiError> {
+    cmd.kill_on_drop(true);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
+    let fut = cmd.output();
+    tokio::pin!(fut);
+    loop {
+        if state.db.get_app(app_id)?.is_none() {
+            drop(fut);
+            return Err(ApiError::not_found("game server was deleted during install"));
+        }
+        if tokio::time::Instant::now() >= deadline {
+            drop(fut);
+            return Err(ApiError::internal(format!(
+                "{timeout_label} timed out after {} minutes",
+                timeout_secs / 60
+            )));
+        }
+        tokio::select! {
+            res = &mut fut => break match res {
+                Ok(o) => Ok(o),
+                Err(e) => Err(ApiError::internal(format!("could not run {spawn_label}: {e}"))),
+            },
+            _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+        }
+    }
+}
+
+fn log_command_output(state: &ServerState, app_id: &str, prefix: &str, output: &std::process::Output) {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let lines: Vec<&str> = stdout.lines().chain(stderr.lines()).map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+    let start = lines.len().saturating_sub(MAX_INSTALL_OUTPUT_LINES);
+    for line in &lines[start..] {
+        log_line(state, app_id, format!("  {prefix}: {line}"));
+    }
+}
+
+fn exit_code_label(output: &std::process::Output) -> String {
+    output.status.code().map(|c| c.to_string()).unwrap_or_else(|| "signal".into())
+}
+
+async fn install_easy_horizon_inner(
+    state: &Arc<ServerState>,
+    app_id: &str,
+    game: &GameRecord,
+    app: &AppRecord,
+    server_dir: &Path,
+    start_after: bool,
+) -> Result<(), ApiError> {
+    if !easy_horizon_supported() {
+        return Err(ApiError::validation(format!(
+            "Easy Horizon Server currently runs on armv7 Linux only (this host is {}/{})",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        )));
+    }
+    log_line(state, app_id, format!("Preparing Minecraft {} Easy Horizon Server (Rust, no Java)", game.mc_version));
+    state.db.game_set_install(app_id, "installing", None, None, None, None)?;
+
+    let script_path = server_dir.join("horizon-server");
+    log_line(state, app_id, "Downloading Easy Horizon Server launcher...");
+    let tmp = server_dir.join(format!(".horizon-server-{}.tmp", random_id("dl")));
+    if let Err(e) = urlfetch::fetch_url_to_file_public_https(EASY_HORIZON_SCRIPT_URL, &tmp, EASY_HORIZON_SCRIPT_MAX).await {
+        let _ = fs::remove_file(&tmp);
+        return Err(ApiError::internal(format!("Easy Horizon launcher download failed: {}", e.message)));
+    }
+    if let Err(e) = fs::rename(&tmp, &script_path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(ApiError::internal(format!("cannot store Easy Horizon launcher: {e}")));
+    }
+    platform::make_executable(&script_path).map_err(|e| ApiError::internal(format!("cannot make Easy Horizon launcher executable: {e}")))?;
+    if state.db.get_app(app_id)?.is_none() {
+        return Err(ApiError::not_found("game server was deleted during install"));
+    }
+
+    log_line(
+        state,
+        app_id,
+        "Running Easy Horizon setup (downloads the release build, Minecraft client files and prepares the server)...",
+    );
+    let mut cmd = tokio::process::Command::new("bash");
+    cmd.arg(&script_path)
+        .arg("setup")
+        .arg("--name")
+        .arg(EASY_HORIZON_SERVER_NAME)
+        .arg("--accept-eula")
+        .arg("--open")
+        .arg("--port")
+        .arg(app.internal_port.to_string())
+        .current_dir(server_dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let output = run_install_command(
+        state,
+        app_id,
+        &mut cmd,
+        EASY_HORIZON_INSTALL_TIMEOUT_SECS,
+        "Easy Horizon setup",
+        "Easy Horizon setup with bash (install bash, curl, tar and sha256sum)",
+    )
+    .await?;
+    log_command_output(state, app_id, "easy-horizon", &output);
+    if !output.status.success() {
+        return Err(ApiError::internal(format!("Easy Horizon setup exited with {}", exit_code_label(&output))));
+    }
+    if state.db.get_app(app_id)?.is_none() {
+        return Err(ApiError::not_found("game server was deleted during install"));
+    }
+    let server_toml = easy_horizon_server_dir(server_dir).join("server.toml");
+    if !server_toml.is_file() {
+        return Err(ApiError::internal(format!(
+            "Easy Horizon setup finished but {} was not created",
+            server_toml.display()
+        )));
+    }
+    set_easy_horizon_motd(server_dir, &game.motd).map_err(|e| ApiError::internal(format!("cannot update server.toml: {e}")))?;
+
+    let (sha256, size) = sha256_file(&script_path).map_err(|e| ApiError::internal(format!("cannot hash Easy Horizon launcher: {e}")))?;
+    let mtime = fs::metadata(&script_path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64);
+    let version = state.db.next_release_version(app_id)?;
+    let release = ReleaseRecord {
+        id: random_id("rel"),
+        app_id: app_id.to_string(),
+        version,
+        source_type: SourceType::Path,
+        executable_rel: None,
+        executable_path: Some(script_path.display().to_string()),
+        sha256,
+        size: size as i64,
+        mtime,
+        note: Some(format!("Easy Horizon Server for Minecraft {} (auto-installed by Kriel)", game.mc_version)),
+        created_at: now_ms(),
+    };
+    state.db.insert_release(&release)?;
+    state.db.set_current_release(app_id, Some(&release.id))?;
+
+    let mut updated_app = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("game server app not found"))?;
+    updated_app.command = Some("bash".into());
+    updated_app.args_template = build_easy_horizon_args();
+    updated_app.working_dir = Some(server_dir.display().to_string());
+    updated_app.start_timeout_secs = 300;
+    updated_app.grace_secs = 120;
+    state.db.update_app(&updated_app)?;
+
+    let mut updated_game = state.db.get_game(app_id)?.ok_or_else(|| ApiError::not_found("game server not found"))?;
+    updated_game.loader = LOADER_EASY_HORIZON.into();
+    updated_game.loader_version = None;
+    updated_game.java_major = None;
+    updated_game.java_path = None;
+    updated_game.install_state = "ready".into();
+    updated_game.install_error = None;
+    updated_game.updated_at = now_ms();
+    state.db.update_game(&updated_game)?;
+
+    if state.db.get_app(app_id)?.is_none() || state.db.get_game(app_id)?.is_none() {
+        return Err(ApiError::not_found("game server was deleted during install"));
+    }
+    let rt = state.manager.ensure_runtime(&updated_app);
+    state
+        .manager
+        .set_release_status(&rt, &release, AppState::Stopped, "installed; waiting to start", updated_app.internal_port);
+    state.audit(
+        "system",
+        "game.installed",
+        &updated_app.name,
+        &format!("id={app_id} mc={} software=easy-horizon port={}", game.mc_version, updated_app.public_port),
+    );
+    if start_after {
+        log_line(state, app_id, format!("Install complete. Starting server on port {}...", updated_app.public_port));
+        match state.manager.start_app(app_id).await {
+            Ok(()) => {
+                log_line(state, app_id, format!("Server is online. Connect with Minecraft to port {}.", updated_app.public_port));
+            }
+            Err(e) => {
+                log_line(state, app_id, format!("Server files are installed, but the first start failed: {}", e.message));
+            }
+        }
+    } else {
+        log_line(state, app_id, "Install complete. Server is stopped.");
+    }
+    Ok(())
+}
+
+async fn install_inner(state: &Arc<ServerState>, app_id: &str, start_after: bool) -> Result<(), ApiError> {
     let game = state.db.get_game(app_id)?.ok_or_else(|| ApiError::not_found("game server not found"))?;
     let app = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("game server app not found"))?;
     let server_dir = PathBuf::from(&game.server_dir);
     fs::create_dir_all(&server_dir).map_err(|e| ApiError::internal(format!("cannot create server folder {}: {e}", server_dir.display())))?;
+    if game.loader == LOADER_EASY_HORIZON {
+        return install_easy_horizon_inner(state, app_id, &game, &app, &server_dir, start_after).await;
+    }
 
     log_line(state, app_id, format!("Preparing Minecraft {} server ({})", game.mc_version, game.loader));
     let java_major = match mojang_java_major(&game.mc_version).await {
@@ -785,14 +1187,16 @@ async fn install_inner(state: &Arc<ServerState>, app_id: &str) -> Result<(), Api
     if state.db.get_app(app_id)?.is_none() {
         return Err(ApiError::not_found("game server was deleted during install"));
     }
-    let loader_version = latest_loader_version(&game.mc_version).await?;
+    let loader_version = match game.loader_version.clone().filter(|s| !s.is_empty()) {
+        Some(v) => v,
+        None => latest_loader_version(&game.mc_version).await?,
+    };
     log_line(state, app_id, format!("Using Fabric loader {loader_version}"));
     let installer = ensure_fabric_installer(state, app_id).await?;
     write_initial_server_files(&server_dir, &game, &app)?;
 
     log_line(state, app_id, "Running Fabric installer (downloads the Minecraft server and libraries)...");
     let mut cmd = tokio::process::Command::new(&java_path);
-    cmd.kill_on_drop(true);
     cmd.arg("-jar")
         .arg(&installer)
         .arg("server")
@@ -806,41 +1210,18 @@ async fn install_inner(state: &Arc<ServerState>, app_id: &str) -> Result<(), Api
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    // Poll while the installer runs so deleting/cancelling the server kills the child (the
-    // command has kill_on_drop(true) and dropping the output future drops the child).
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(FABRIC_INSTALL_TIMEOUT_SECS);
-    let output = {
-        let fut = cmd.output();
-        tokio::pin!(fut);
-        loop {
-            if state.db.get_app(app_id)?.is_none() {
-                drop(fut);
-                return Err(ApiError::not_found("game server was deleted during install"));
-            }
-            if tokio::time::Instant::now() >= deadline {
-                drop(fut);
-                return Err(ApiError::internal("Fabric installer timed out after 15 minutes"));
-            }
-            tokio::select! {
-                res = &mut fut => break match res {
-                    Ok(o) => o,
-                    Err(e) => return Err(ApiError::internal(format!("could not run Fabric installer: {e}"))),
-                },
-                _ = tokio::time::sleep(Duration::from_millis(500)) => {}
-            }
-        }
-    };
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let mut lines: Vec<&str> = stdout.lines().chain(stderr.lines()).map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
-    let start = lines.len().saturating_sub(MAX_INSTALL_OUTPUT_LINES);
-    for line in &lines[start..] {
-        log_line(state, app_id, format!("  fabric: {line}"));
-    }
-    lines.clear();
+    let output = run_install_command(
+        state,
+        app_id,
+        &mut cmd,
+        FABRIC_INSTALL_TIMEOUT_SECS,
+        "Fabric installer",
+        "Fabric installer",
+    )
+    .await?;
+    log_command_output(state, app_id, "fabric", &output);
     if !output.status.success() {
-        let code = output.status.code().map(|c| c.to_string()).unwrap_or_else(|| "signal".into());
-        return Err(ApiError::internal(format!("Fabric installer exited with {code}")));
+        return Err(ApiError::internal(format!("Fabric installer exited with {}", exit_code_label(&output))));
     }
     if state.db.get_app(app_id)?.is_none() {
         return Err(ApiError::not_found("game server was deleted during install"));
@@ -895,14 +1276,18 @@ async fn install_inner(state: &Arc<ServerState>, app_id: &str) -> Result<(), Api
         .manager
         .set_release_status(&rt, &release, AppState::Stopped, "installed; waiting to start", updated_app.internal_port);
     state.audit("system", "game.installed", &updated_app.name, &format!("id={app_id} mc={} fabric={loader_version} java={java_major} port={}", game.mc_version, updated_app.public_port));
-    log_line(state, app_id, format!("Install complete. Starting server on port {}...", updated_app.public_port));
-    match state.manager.start_app(app_id).await {
-        Ok(()) => {
-            log_line(state, app_id, format!("Server is online. Connect with Minecraft to port {}.", updated_app.public_port));
+    if start_after {
+        log_line(state, app_id, format!("Install complete. Starting server on port {}...", updated_app.public_port));
+        match state.manager.start_app(app_id).await {
+            Ok(()) => {
+                log_line(state, app_id, format!("Server is online. Connect with Minecraft to port {}.", updated_app.public_port));
+            }
+            Err(e) => {
+                log_line(state, app_id, format!("Server files are installed, but the first start failed: {}", e.message));
+            }
         }
-        Err(e) => {
-            log_line(state, app_id, format!("Server files are installed, but the first start failed: {}", e.message));
-        }
+    } else {
+        log_line(state, app_id, "Install complete. Server is stopped.");
     }
     Ok(())
 }
@@ -978,7 +1363,23 @@ pub async fn create(state: &Arc<ServerState>, req: GameCreate, actor: &str) -> R
         return Err(ApiError::validation("only Minecraft is available right now"));
     }
     let name = validate_game_name(&req.name)?;
+    let software = validate_server_software(req.loader.as_deref().unwrap_or(LOADER_FABRIC))?;
     let mc_version = validate_mc_version(&req.mc_version)?;
+    let is_easy_horizon = software == LOADER_EASY_HORIZON;
+    if is_easy_horizon {
+        if !easy_horizon_supported() {
+            return Err(ApiError::validation(format!(
+                "Easy Horizon Server currently runs on armv7 Linux only (this host is {}/{})",
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            )));
+        }
+        if mc_version != EASY_HORIZON_MC_VERSION {
+            return Err(ApiError::validation(format!(
+                "Easy Horizon Server supports Minecraft {EASY_HORIZON_MC_VERSION} only"
+            )));
+        }
+    }
     if !req.accept_eula {
         return Err(ApiError::validation("you must accept the Minecraft End User License Agreement (EULA) to install a server"));
     }
@@ -1025,7 +1426,7 @@ pub async fn create(state: &Arc<ServerState>, req: GameCreate, actor: &str) -> R
         health_failure_threshold: Some(5),
         restart_policy: Some(RestartPolicy::Never),
         start_timeout_secs: Some(300),
-        grace_secs: Some(30),
+        grace_secs: Some(if is_easy_horizon { 120 } else { 30 }),
         env_port_var: None,
         args_template: Some(String::new()),
         command: None,
@@ -1047,18 +1448,19 @@ pub async fn create(state: &Arc<ServerState>, req: GameCreate, actor: &str) -> R
     };
     let _ = state.db.set_desired_state(&app.id, DesiredState::Stopped);
     let now = now_ms();
+    let software_label = if is_easy_horizon { "Easy Horizon" } else { "Fabric" };
     let rec = GameRecord {
         app_id: app.id.clone(),
         game: game_id,
         mc_version: mc_version.clone(),
-        loader: "fabric".into(),
+        loader: software.clone(),
         loader_version: None,
         java_major: None,
         java_path: None,
         server_dir: server_dir_canon.display().to_string(),
         install_state: "installing".into(),
         install_error: None,
-        install_log: format!("Queued Minecraft {mc_version} Fabric server install for '{}'...", app.name),
+        install_log: format!("Queued Minecraft {mc_version} {software_label} server install for '{}'...", app.name),
         memory_mb,
         xms_mb: default_xms_mb(memory_mb),
         custom_args: String::new(),
@@ -1085,18 +1487,65 @@ pub async fn create(state: &Arc<ServerState>, req: GameCreate, actor: &str) -> R
         actor,
         "game.created",
         &app.name,
-        &format!("id={} minecraft={} root={} port={} memory_mb={}", app.id, mc_version, root.display(), app.public_port, memory_mb),
+        &format!(
+            "id={} minecraft={} software={} root={} port={} memory_mb={}",
+            app.id,
+            mc_version,
+            software,
+            root.display(),
+            app.public_port,
+            memory_mb
+        ),
     );
     let st = state.clone();
     let id = app.id.clone();
-    tokio::spawn(async move { run_install(st, id).await });
+    tokio::spawn(async move { run_install(st, id, true).await });
     detail(state, &app.id)
 }
 
 pub async fn update(state: &Arc<ServerState>, app_id: &str, upd: GameUpdate, actor: &str) -> Result<GameServerDetail, ApiError> {
     let mut game = state.db.get_game(app_id)?.ok_or_else(|| ApiError::not_found("game server not found"))?;
+    let old_game = game.clone();
     let old_app = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("game server app not found"))?;
     let mut app = old_app.clone();
+
+    let target_mc = match upd.mc_version.as_deref() {
+        Some(v) => validate_mc_version(v)?,
+        None => old_game.mc_version.clone(),
+    };
+    let mc_changed = target_mc != old_game.mc_version;
+    let is_easy_horizon = old_game.loader == LOADER_EASY_HORIZON;
+    let loader_requested = upd.loader_version.is_some();
+    let requested_loader = upd.loader_version.as_deref().map(str::trim).unwrap_or("");
+    if is_easy_horizon {
+        if mc_changed {
+            return Err(ApiError::validation(format!(
+                "Easy Horizon Server supports Minecraft {EASY_HORIZON_MC_VERSION} only and cannot switch versions"
+            )));
+        }
+        if loader_requested && !requested_loader.is_empty() {
+            return Err(ApiError::validation("Easy Horizon Server does not use a Fabric loader version"));
+        }
+    } else if loader_requested && !requested_loader.is_empty() {
+        validate_loader_version(requested_loader)?;
+    }
+    let current_loader = old_game.loader_version.clone().unwrap_or_default();
+    let mut version_change = !is_easy_horizon && (mc_changed || (loader_requested && requested_loader != current_loader));
+    let mut target_loader: Option<String> = None;
+    if version_change {
+        if old_game.install_state != "ready" {
+            return Err(ApiError::validation("server must finish installing before changing versions"));
+        }
+        let requested = if loader_requested && !requested_loader.is_empty() { Some(requested_loader) } else { None };
+        let resolved = resolve_loader_version(&target_mc, requested).await?;
+        if !mc_changed && resolved == current_loader {
+            version_change = false;
+        } else {
+            target_loader = Some(resolved);
+        }
+    }
+    let was_desired_running = old_app.desired_state == DesiredState::Running;
+
     let mut launch_changed = false;
     if let Some(m) = upd.memory_mb {
         if !(256..=262144).contains(&m) {
@@ -1119,7 +1568,8 @@ pub async fn update(state: &Arc<ServerState>, app_id: &str, upd: GameUpdate, act
         game.custom_args = validate_custom_args(args)?;
         launch_changed = true;
     }
-    if launch_changed && game.install_state == "ready" {
+    let fabric_launch = launch_changed && game.install_state == "ready" && !is_easy_horizon;
+    if fabric_launch {
         app.args_template = build_launch_args(game.memory_mb, game.xms_mb, &game.custom_args);
     }
     let ports_requested = upd.public_port.is_some() || upd.internal_port.is_some();
@@ -1127,29 +1577,34 @@ pub async fn update(state: &Arc<ServerState>, app_id: &str, upd: GameUpdate, act
         let app_upd = AppUpdate {
             public_port: upd.public_port,
             internal_port: upd.internal_port,
-            args_template: if launch_changed && game.install_state == "ready" { Some(app.args_template.clone()) } else { None },
+            args_template: if fabric_launch { Some(app.args_template.clone()) } else { None },
             ..Default::default()
         };
         let new_app = crate::api::apps::validate_update(state, &old_app, &app_upd)?;
         let internal_changed = old_app.internal_port != new_app.internal_port;
-        if internal_changed {
+        if internal_changed && !is_easy_horizon {
             update_properties_port(Path::new(&game.server_dir), new_app.internal_port);
         }
         state.db.update_app(&new_app)?;
         if let Err(e) = state.manager.apply_updated_app(state, &old_app, &new_app, internal_changed).await {
-            if internal_changed {
+            if internal_changed && !is_easy_horizon {
                 update_properties_port(Path::new(&game.server_dir), old_app.internal_port);
             }
             return Err(e);
         }
         app = new_app;
-    } else if launch_changed && game.install_state == "ready" {
+    } else if fabric_launch {
         state.db.update_app(&app)?;
     }
     if let Some(motd) = upd.motd {
         let cleaned: String = motd.trim().chars().filter(|c| !c.is_control()).take(120).collect();
         game.motd = if cleaned.is_empty() { "A Minecraft Server".to_string() } else { cleaned };
-        update_properties_motd(Path::new(&game.server_dir), &game.motd);
+        if is_easy_horizon {
+            set_easy_horizon_motd(Path::new(&game.server_dir), &game.motd)
+                .map_err(|e| ApiError::internal(format!("cannot update server.toml: {e}")))?;
+        } else {
+            update_properties_motd(Path::new(&game.server_dir), &game.motd);
+        }
     }
     let mut backup_changed = false;
     if let Some(enabled) = upd.backup_enabled {
@@ -1180,9 +1635,34 @@ pub async fn update(state: &Arc<ServerState>, app_id: &str, upd: GameUpdate, act
         }
         backup_changed = true;
     }
-    state.db.update_game_settings(app_id, game.memory_mb, game.xms_mb, &game.motd, &game.custom_args)?;
-    if backup_changed {
-        state.db.update_game_backup_settings(app_id, game.backup_enabled, game.backup_interval_hours, game.backup_count, game.backup_root.as_deref())?;
+    if version_change {
+        let resolved_loader = target_loader.clone().unwrap_or_default();
+        state.manager.stop_app(app_id).await?;
+        let old_mc = old_game.mc_version.clone();
+        let old_loader = old_game.loader_version.clone().unwrap_or_default();
+        game.mc_version = target_mc.clone();
+        game.loader_version = target_loader.clone();
+        game.install_state = "installing".into();
+        game.install_error = None;
+        game.install_log = format!("Queued Minecraft {} with Fabric {} for '{}'...", target_mc, resolved_loader, app.name);
+        game.updated_at = now_ms();
+        state.db.update_game(&game)?;
+        state.audit(
+            actor,
+            "game.version_changed",
+            &app.name,
+            &format!(
+                "id={app_id} from_mc={old_mc} from_fabric={old_loader} to_mc={target_mc} to_fabric={resolved_loader}"
+            ),
+        );
+        let st = state.clone();
+        let id = app_id.to_string();
+        tokio::spawn(async move { run_install(st, id, was_desired_running).await });
+    } else {
+        state.db.update_game_settings(app_id, game.memory_mb, game.xms_mb, &game.motd, &game.custom_args)?;
+        if backup_changed {
+            state.db.update_game_backup_settings(app_id, game.backup_enabled, game.backup_interval_hours, game.backup_count, game.backup_root.as_deref())?;
+        }
     }
     state.audit(
         actor,
@@ -1333,5 +1813,33 @@ mod tests {
         assert_eq!(java_major_heuristic("1.20.5"), 21);
         assert_eq!(java_major_heuristic("1.21.4"), 21);
         assert_eq!(java_major_heuristic("26.4.1"), 25);
+    }
+
+    #[test]
+    fn validates_loader_version() {
+        assert_eq!(validate_loader_version(" 0.16.10 ").unwrap(), "0.16.10");
+        assert!(validate_loader_version("").is_err());
+        assert!(validate_loader_version("0.16/bad").is_err());
+    }
+
+    #[test]
+    fn validates_server_software() {
+        assert_eq!(validate_server_software("").unwrap(), LOADER_FABRIC);
+        assert_eq!(validate_server_software(" Fabric ").unwrap(), LOADER_FABRIC);
+        assert_eq!(validate_server_software("easy-horizon").unwrap(), LOADER_EASY_HORIZON);
+        assert!(validate_server_software("paper").is_err());
+    }
+
+    #[test]
+    fn edits_easy_horizon_toml_values() {
+        let text = "[server]\nport = 25565\nmotd = \"A Minecraft Server\"  # comment\n\n[world]\nname = \"world\"\n";
+        let updated = toml_set_string(text, "server", "motd", "My \"quoted\" MOTD");
+        assert!(updated.contains("motd = \"My \\\"quoted\\\" MOTD\""));
+        assert!(updated.contains("port = 25565"));
+        assert_eq!(toml_get_string(&updated, "server", "motd").as_deref(), Some("My \"quoted\" MOTD"));
+        let renamed = toml_set_string(&updated, "world", "name", "castle");
+        assert_eq!(toml_get_string(&renamed, "world", "name").as_deref(), Some("castle"));
+        let added = toml_set_string("[server]\n", "engine", "low_memory", "true");
+        assert!(added.contains("[engine]\nlow_memory = \"true\""));
     }
 }

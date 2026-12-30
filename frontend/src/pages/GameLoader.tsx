@@ -22,6 +22,14 @@ const LOADERS: LoaderOption[] = [
     description:
       "Fabric mod loader. Kriel installs the matching Java and Fabric, and mods install from Modrinth.",
   },
+  {
+    id: "easy-horizon",
+    name: "Easy Horizon",
+    letter: "H",
+    badges: ["Rust server", "No Java", "armv7 Linux"],
+    description:
+      "Server-only build of Horizon, rewritten in Rust. Built for Minecraft 26.4.1 with no Java. Currently runs on armv7 Linux only.",
+  },
 ];
 
 export function GameLoaderPage(props: { game: string }): any {
@@ -111,7 +119,7 @@ export function GameLoaderPage(props: { game: string }): any {
           </div>
         </Show>
         <div class="hint text-[11.5px] mt-4">
-          Fabric is the only option right now. Paper, Forge, NeoForge and Quilt are not available.
+          Choose Fabric for Java mods, or Easy Horizon for the Rust server (armv7 Linux only). Paper, Forge, NeoForge and Quilt are not available.
         </div>
       </Modal>
     </div>

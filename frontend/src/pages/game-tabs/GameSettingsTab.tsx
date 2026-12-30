@@ -1,6 +1,6 @@
-import { createSignal } from "solid-js";
-import { createMutation, useQueryClient } from "@tanstack/solid-query";
-import { deleteGame, updateGame } from "../../lib/endpoints";
+import { createSignal, For, Show } from "solid-js";
+import { createMutation, createQuery, useQueryClient } from "@tanstack/solid-query";
+import { deleteGame, getMcLoaders, getMcVersions, updateGame } from "../../lib/endpoints";
 import type { GameServerDetail } from "../../lib/types";
 import { confirmDialog } from "../../lib/confirm";
 import { navigate } from "../../lib/location";
@@ -12,6 +12,33 @@ import { Icon } from "../../components/icons";
 
 export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () => void }): any {
   const qc = useQueryClient();
+  const isEasyHorizon = () => props.game.loader === "easy-horizon";
+  const [mcVersion, setMcVersion] = createSignal(props.game.mc_version);
+  const [loaderVersion, setLoaderVersion] = createSignal(props.game.loader_version ?? "");
+  const versionsQ = createQuery(() => ({
+    queryKey: ["mc-versions"],
+    queryFn: getMcVersions,
+    staleTime: 3_600_000,
+    enabled: !isEasyHorizon(),
+  }));
+  const loadersQ = createQuery(() => ({
+    queryKey: ["mc-loaders", mcVersion()],
+    queryFn: () => getMcLoaders(mcVersion()),
+    staleTime: 3_600_000,
+    enabled: !isEasyHorizon() && !!mcVersion(),
+  }));
+  const currentMcMissing = () => !(versionsQ.data?.versions ?? []).some((v) => v.version === mcVersion());
+  const loaderOptions = () => {
+    const list = loadersQ.data?.versions ?? [];
+    const current = loaderVersion();
+    return current && !list.some((v) => v.version === current)
+      ? [{ version: current, stable: false }, ...list]
+      : list;
+  };
+  const latestLoader = () => {
+    const list = loadersQ.data?.versions ?? [];
+    return (list.find((v) => v.stable) ?? list[0])?.version;
+  };
   const [memory, setMemory] = createSignal(String(props.game.memory_mb));
   const [xms, setXms] = createSignal(String(props.game.xms_mb));
   const [customArgs, setCustomArgs] = createSignal(props.game.custom_args);
@@ -25,19 +52,32 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
   const [internalPortError, setInternalPortError] = createSignal<string | null>(null);
 
   const saveMut = createMutation(() => ({
-    mutationFn: () =>
-      updateGame(props.game.id, {
+    mutationFn: () => {
+      const payload = {
         memory_mb: Number(memory()),
         xms_mb: Number(xms()),
         custom_args: customArgs().trim(),
         public_port: Number(publicPort()),
         internal_port: Number(internalPort()),
         motd: motd().trim() || "A Minecraft Server",
-      }),
+        ...(isEasyHorizon() ? {} : { mc_version: mcVersion(), loader_version: loaderVersion() }),
+      };
+      return updateGame(props.game.id, payload);
+    },
     onSuccess: (detail) => {
       qc.setQueryData(["game", props.game.id], detail);
       void qc.invalidateQueries({ queryKey: ["games"] });
-      toast.success("Settings saved", "Public port changes apply live. Internal port changes restart a running server. Memory and JVM args apply on the next restart.");
+      if (detail.install_state === "installing") {
+        const label = detail.loader === "easy-horizon" ? "Easy Horizon" : `Fabric ${detail.loader_version ?? ""}`.trim();
+        toast.success("Updating server", `Installing Minecraft ${detail.mc_version} with ${label}. Progress shows on this page.`);
+      } else {
+        toast.success(
+          "Settings saved",
+          isEasyHorizon()
+            ? "Public port changes apply live. Internal port and MOTD changes apply on the next restart."
+            : "Public port changes apply live. Internal port changes restart a running server. Memory and JVM args apply on the next restart.",
+        );
+      }
       props.onChanged();
     },
     onError: (err) => toastError(err, "Could not save settings"),
@@ -97,6 +137,9 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
   };
 
   const launchPreview = () => {
+    if (isEasyHorizon()) {
+      return `bash horizon-server start --name server --accept-eula --port ${internalPort()}`;
+    }
     const m = Number(memory()) || 0;
     const x = Number(xms()) || 0;
     const extra = customArgs().trim();
@@ -124,28 +167,90 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
         </div>
         <div class="p-4 flex flex-col gap-4">
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            <Field label="Memory (MB)" for="gs-memory" error={error()} hint="JVM max heap (-Xmx). A restart is required after changing this.">
-              <input
-                id="gs-memory"
-                class="input mono-input"
-                type="number"
-                min="256"
-                step="256"
-                value={memory()}
-                onInput={(e) => setMemory(e.currentTarget.value)}
-              />
-            </Field>
-            <Field label="Initial memory (MB)" for="gs-xms" error={xmsError()} hint="JVM initial heap (-Xms). Must not be larger than Memory (Xmx).">
-              <input
-                id="gs-xms"
-                class="input mono-input"
-                type="number"
-                min="64"
-                step="64"
-                value={xms()}
-                onInput={(e) => setXms(e.currentTarget.value)}
-              />
-            </Field>
+            <Show
+              when={!isEasyHorizon()}
+              fallback={
+                <Field
+                  label="Minecraft version"
+                  for="gs-mc-version"
+                  hint="Easy Horizon Server is built for Minecraft 26.4.1; changing versions is not supported yet."
+                >
+                  <input id="gs-mc-version" class="input mono-input" value={props.game.mc_version} disabled />
+                </Field>
+              }
+            >
+              <Field
+                label="Minecraft version"
+                for="gs-mc-version"
+                hint="Changing this reinstalls Minecraft and Fabric. Worlds, mods and configs are kept. A running server stops during the install and starts again after it."
+              >
+                <select
+                  id="gs-mc-version"
+                  class="select"
+                  value={mcVersion()}
+                  onChange={(e) => {
+                    setMcVersion(e.currentTarget.value);
+                    setLoaderVersion("");
+                  }}
+                >
+                  <Show when={currentMcMissing()}>
+                    <option value={mcVersion()}>{mcVersion()}</option>
+                  </Show>
+                  <For each={versionsQ.data?.versions ?? []}>
+                    {(v) => (
+                      <option value={v.version}>
+                        {v.version} · Java {v.java_major}
+                        {v.version === versionsQ.data?.recommended ? " (latest)" : ""}
+                      </option>
+                    )}
+                  </For>
+                </select>
+              </Field>
+              <Field
+                label="Fabric loader version"
+                for="gs-fabric-version"
+                hint={loadersQ.isError ? "Could not load Fabric loader versions." : "Latest picks the newest loader for the selected Minecraft version."}
+              >
+                <select
+                  id="gs-fabric-version"
+                  class="select"
+                  value={loaderVersion()}
+                  onChange={(e) => setLoaderVersion(e.currentTarget.value)}
+                >
+                  <option value="">Latest{latestLoader() ? ` (${latestLoader()})` : ""}</option>
+                  <For each={loaderOptions()}>
+                    {(l) => (
+                      <option value={l.version}>
+                        {l.version}
+                        {l.stable ? " · stable" : ""}
+                      </option>
+                    )}
+                  </For>
+                </select>
+              </Field>
+              <Field label="Memory (MB)" for="gs-memory" error={error()} hint="JVM max heap (-Xmx). A restart is required after changing this.">
+                <input
+                  id="gs-memory"
+                  class="input mono-input"
+                  type="number"
+                  min="256"
+                  step="256"
+                  value={memory()}
+                  onInput={(e) => setMemory(e.currentTarget.value)}
+                />
+              </Field>
+              <Field label="Initial memory (MB)" for="gs-xms" error={xmsError()} hint="JVM initial heap (-Xms). Must not be larger than Memory (Xmx).">
+                <input
+                  id="gs-xms"
+                  class="input mono-input"
+                  type="number"
+                  min="64"
+                  step="64"
+                  value={xms()}
+                  onInput={(e) => setXms(e.currentTarget.value)}
+                />
+              </Field>
+            </Show>
             <Field
               label="Public port"
               for="gs-public-port"
@@ -166,7 +271,11 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
               label="Internal port"
               for="gs-internal-port"
               error={internalPortError()}
-              hint={`Loopback port Minecraft binds. Written to server.properties server-port. Range ${meta()?.defaults.internal_port_range?.[0] ?? 20000}–${meta()?.defaults.internal_port_range?.[1] ?? 29999}.`}
+              hint={
+                isEasyHorizon()
+                  ? `Loopback port passed to Easy Horizon Server with --port. Range ${meta()?.defaults.internal_port_range?.[0] ?? 20000}–${meta()?.defaults.internal_port_range?.[1] ?? 29999}.`
+                  : `Loopback port Minecraft binds. Written to server.properties server-port. Range ${meta()?.defaults.internal_port_range?.[0] ?? 20000}–${meta()?.defaults.internal_port_range?.[1] ?? 29999}.`
+              }
             >
               <input
                 id="gs-internal-port"
@@ -178,23 +287,29 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
                 onInput={(e) => setInternalPort(e.currentTarget.value)}
               />
             </Field>
-            <Field label="MOTD" for="gs-motd" hint="Updates server.properties motd= when saved.">
+            <Field
+              label="MOTD"
+              for="gs-motd"
+              hint={isEasyHorizon() ? "Updates server.toml motd= when saved. Applies after a restart." : "Updates server.properties motd= when saved."}
+            >
               <input id="gs-motd" class="input" maxlength={120} value={motd()} onInput={(e) => setMotd(e.currentTarget.value)} />
             </Field>
-            <Field
-              label="Custom JVM args"
-              for="gs-args"
-              error={argsError()}
-              hint="Extra options added before -jar (for example -XX:+UseG1GC -XX:MaxGCPauseMillis=200)."
-            >
-              <input
-                id="gs-args"
-                class="input mono-input"
-                placeholder="-XX:+UseG1GC -XX:MaxGCPauseMillis=200"
-                value={customArgs()}
-                onInput={(e) => setCustomArgs(e.currentTarget.value)}
-              />
-            </Field>
+            <Show when={!isEasyHorizon()}>
+              <Field
+                label="Custom JVM args"
+                for="gs-args"
+                error={argsError()}
+                hint="Extra options added before -jar (for example -XX:+UseG1GC -XX:MaxGCPauseMillis=200)."
+              >
+                <input
+                  id="gs-args"
+                  class="input mono-input"
+                  placeholder="-XX:+UseG1GC -XX:MaxGCPauseMillis=200"
+                  value={customArgs()}
+                  onInput={(e) => setCustomArgs(e.currentTarget.value)}
+                />
+              </Field>
+            </Show>
           </div>
           <div class="rounded-xl p-3" style={{ background: "var(--bg)", border: "1px solid var(--border)" }}>
             <div class="section-label mb-1">Launch command preview</div>
@@ -226,11 +341,21 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
             <dt>Game</dt>
             <dd>Minecraft Java Edition {props.game.mc_version}</dd>
             <dt>Loader</dt>
-            <dd>Fabric{props.game.loader_version ? ` ${props.game.loader_version}` : ""}</dd>
+            <dd>
+              {isEasyHorizon()
+                ? "Easy Horizon Server"
+                : `Fabric${props.game.loader_version ? ` ${props.game.loader_version}` : ""}`}
+            </dd>
             <dt>Java runtime</dt>
             <dd class="mono text-[12px] break-all">
-              {props.game.java_major ? `Liberica JRE ${props.game.java_major}` : "not installed yet"}
-              {props.game.java_path ? ` · ${props.game.java_path}` : ""}
+              {isEasyHorizon() ? (
+                "Not needed (Rust server)"
+              ) : (
+                <>
+                  {props.game.java_major ? `Liberica JRE ${props.game.java_major}` : "not installed yet"}
+                  {props.game.java_path ? ` · ${props.game.java_path}` : ""}
+                </>
+              )}
             </dd>
             <dt>Server directory</dt>
             <dd class="mono text-[12px] break-all">{props.game.server_dir}</dd>

@@ -443,7 +443,7 @@ function GameCard(props: { game: GameServerSummary }): any {
           <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 text-[11.5px] mono" style={{ color: "var(--text-muted)" }}>
             <span>Minecraft {g().mc_version}</span>
             <span style={{ color: "var(--text-faint)" }}>·</span>
-            <span>Fabric</span>
+            <span>{g().loader === "easy-horizon" ? "Easy Horizon" : "Fabric"}</span>
             <span style={{ color: "var(--text-faint)" }}>·</span>
             <span>:{g().public_port}</span>
           </div>
@@ -466,16 +466,23 @@ function GameCard(props: { game: GameServerSummary }): any {
         <Show when={g().java_major}>
           <Badge>Java {g().java_major}</Badge>
         </Show>
+        <Show when={g().loader === "easy-horizon"}>
+          <Badge>Rust</Badge>
+        </Show>
         <Show when={g().mods_count > 0}>
           <Badge tone="accent">{g().mods_count} mod{g().mods_count === 1 ? "" : "s"}</Badge>
         </Show>
-        <Badge>{g().memory_mb} MB</Badge>
+        <Show when={g().loader !== "easy-horizon"}>
+          <Badge>{g().memory_mb} MB</Badge>
+        </Show>
       </div>
       <div class="grid grid-cols-3 gap-2 pt-2 mt-1">
         <div class="min-w-0">
           <div class="section-label text-[10px]">memory</div>
           <div class="mono text-[13px] font-semibold">{g().runtime.state === "stopped" ? "—" : formatBytes(g().memory_bytes)}</div>
-          <div class="text-[11px] hint mt-0.5 truncate">heap {g().memory_mb} MB</div>
+          <div class="text-[11px] hint mt-0.5 truncate">
+            {g().loader === "easy-horizon" ? "Rust server" : `heap ${g().memory_mb} MB`}
+          </div>
         </div>
         <div class="min-w-0">
           <div class="section-label text-[10px]">cpu</div>
@@ -557,7 +564,7 @@ export function OverviewPage(): any {
             <EmptyState
               icon="layers"
               title="No game servers yet"
-              description="Install a Minecraft Java server. Kriel sets up Java, Fabric and the server files, and adds a console and file browser."
+              description="Install a Minecraft Java server with Fabric or Easy Horizon. Kriel sets up the server files and adds a console and file browser."
               action={
                 <Link href="/games/new" class="btn btn-primary">
                   <Icon name="plus" size={15} />

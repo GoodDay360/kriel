@@ -58,6 +58,7 @@ pub fn routes() -> Router<Arc<ServerState>> {
     Router::new()
         .route("/games/meta", get(game_meta))
         .route("/games/minecraft/versions", get(mc_versions))
+        .route("/games/minecraft/versions/{version}/loaders", get(mc_loaders))
         .route("/games", get(list_games).post(create_game))
         .route("/games/{id}", get(get_game).patch(update_game).delete(delete_game))
         .route("/games/{id}/start", post(start_game))
@@ -91,6 +92,11 @@ async fn game_meta(State(state): State<Arc<ServerState>>, auth: AuthCtx) -> Resu
 async fn mc_versions(State(_state): State<Arc<ServerState>>, auth: AuthCtx) -> Result<Json<McVersionsResponse>, ApiError> {
     require_admin(&auth)?;
     Ok(Json(game::mc_versions().await?))
+}
+
+async fn mc_loaders(State(_state): State<Arc<ServerState>>, Path(version): Path<String>, auth: AuthCtx) -> Result<Json<LoaderVersionsResponse>, ApiError> {
+    require_admin(&auth)?;
+    Ok(Json(game::loader_versions(&version).await?))
 }
 
 async fn list_games(State(state): State<Arc<ServerState>>, auth: AuthCtx) -> Result<Json<Vec<GameServerSummary>>, ApiError> {

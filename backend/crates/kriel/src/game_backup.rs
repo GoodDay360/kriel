@@ -92,19 +92,6 @@ fn list_files(dir: &Path) -> Vec<GameBackupFile> {
     out
 }
 
-fn read_level_name(server_dir: &Path) -> String {
-    let props = fs::read_to_string(server_dir.join("server.properties")).unwrap_or_default();
-    for line in props.lines() {
-        if let Some(v) = line.trim().strip_prefix("level-name=") {
-            let v = v.trim();
-            if !v.is_empty() {
-                return v.to_string();
-            }
-        }
-    }
-    "world".into()
-}
-
 fn safe_world_name(name: &str) -> Result<String, ApiError> {
     let n = name.trim();
     if n.is_empty() || n == "." || n == ".." || n.contains('/') || n.contains('\\') || n.chars().any(|c| c.is_control()) {
@@ -166,11 +153,12 @@ async fn run_inner(
     let dir = game::backup_dir_for(state, &app.name, game.backup_root.as_deref())?;
     let server_dir = fs::canonicalize(&game.server_dir)
         .map_err(|e| ApiError::validation(format!("server folder is not accessible: {e}")))?;
-    let world_name = safe_world_name(&read_level_name(&server_dir))?;
-    let world_path = server_dir.join(&world_name);
+    let world_root = game::game_world_root(game, &server_dir);
+    let world_name = safe_world_name(&game::game_world_name(game, &server_dir))?;
+    let world_path = world_root.join(&world_name);
     let world_canon = fs::canonicalize(&world_path)
         .map_err(|_| ApiError::validation(format!("world folder '{world_name}' was not found in the server folder")))?;
-    if !world_canon.starts_with(&server_dir) {
+    if !world_canon.starts_with(&server_dir) || !world_canon.starts_with(&world_root) {
         return Err(ApiError::forbidden("world folder resolves outside the server folder"));
     }
     if !world_canon.is_dir() {

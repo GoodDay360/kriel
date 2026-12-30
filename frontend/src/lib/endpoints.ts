@@ -27,6 +27,7 @@ import type {
   GameUpdate,
   Health,
   HostMetricsResponse,
+  LoaderVersionsResponse,
   LogLine,
   McVersionsResponse,
   Meta,
@@ -137,6 +138,8 @@ export const checkExecutable = (path: string) =>
 // ---- Game services ----
 export const getGameMeta = () => api.get<GameMeta>("/api/games/meta");
 export const getMcVersions = () => api.get<McVersionsResponse>("/api/games/minecraft/versions");
+export const getMcLoaders = (version: string) =>
+  api.get<LoaderVersionsResponse>(`/api/games/minecraft/versions/${encodeURIComponent(version)}/loaders`);
 export const getGames = () => api.get<GameServerSummary[]>("/api/games");
 export const getGame = (id: string) => api.get<GameServerDetail>(`/api/games/${encodeURIComponent(id)}`);
 export const createGame = (body: GameCreate) => api.post<GameServerDetail>("/api/games", body);

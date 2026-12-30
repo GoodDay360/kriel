@@ -435,6 +435,15 @@ export interface McVersionsResponse {
   recommended: string | null;
 }
 
+export interface LoaderVersionInfo {
+  version: string;
+  stable: boolean;
+}
+
+export interface LoaderVersionsResponse {
+  versions: LoaderVersionInfo[];
+}
+
 export interface GameServerSummary {
   id: string;
   name: string;
@@ -477,6 +486,7 @@ export interface GameServerDetail extends GameServerSummary {
 
 export interface GameCreate {
   game?: string;
+  loader?: string;
   name: string;
   root?: string | null;
   mc_version: string;
@@ -493,6 +503,8 @@ export interface GameUpdate {
   public_port?: number;
   internal_port?: number;
   motd?: string;
+  mc_version?: string;
+  loader_version?: string;
   backup_enabled?: boolean;
   backup_interval_hours?: number;
   backup_count?: number;

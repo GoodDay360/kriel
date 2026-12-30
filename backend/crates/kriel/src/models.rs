@@ -850,6 +850,17 @@ pub struct McVersionsResponse {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct LoaderVersionInfo {
+    pub version: String,
+    pub stable: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct LoaderVersionsResponse {
+    pub versions: Vec<LoaderVersionInfo>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct GameServerSummary {
     pub id: String,
     pub name: String,
@@ -897,6 +908,8 @@ pub struct GameServerDetail {
 pub struct GameCreate {
     #[serde(default)]
     pub game: Option<String>,
+    #[serde(default)]
+    pub loader: Option<String>,
     pub name: String,
     #[serde(default)]
     pub root: Option<String>,
@@ -919,6 +932,8 @@ pub struct GameUpdate {
     pub public_port: Option<u16>,
     pub internal_port: Option<u16>,
     pub motd: Option<String>,
+    pub mc_version: Option<String>,
+    pub loader_version: Option<String>,
     pub backup_enabled: Option<bool>,
     pub backup_interval_hours: Option<u32>,
     pub backup_count: Option<u32>,

@@ -11,10 +11,19 @@ import { Button, Card, Field } from "../components/ui";
 import { isValidAppName, publicPortWarning, validPort } from "../lib/format";
 import { meta } from "../lib/session";
 
+const EASY_HORIZON_MC_VERSION = "26.4.1";
+
 export function GameInstallPage(props: { game?: string; loader?: string }): any {
   const qc = useQueryClient();
+  const software = () => (props.loader || "fabric").toLowerCase();
+  const isEasyHorizon = () => software() === "easy-horizon";
   const metaQ = createQuery(() => ({ queryKey: ["game-meta"], queryFn: getGameMeta }));
-  const versionsQ = createQuery(() => ({ queryKey: ["mc-versions"], queryFn: getMcVersions, staleTime: 3600000 }));
+  const versionsQ = createQuery(() => ({
+    queryKey: ["mc-versions"],
+    queryFn: getMcVersions,
+    staleTime: 3600000,
+    enabled: !isEasyHorizon(),
+  }));
 
   const [name, setName] = createSignal("");
   const [root, setRoot] = createSignal("");
@@ -45,7 +54,10 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
     setRootFilter("");
   };
   const versions = () => versionsQ.data?.versions ?? [];
-  const effectiveVersion = () => mcVersion() || versionsQ.data?.recommended || versions()[0]?.version || "";
+  const effectiveVersion = () =>
+    isEasyHorizon()
+      ? EASY_HORIZON_MC_VERSION
+      : mcVersion() || versionsQ.data?.recommended || versions()[0]?.version || "";
   const selectedVersion = () => versions().find((v) => v.version === effectiveVersion());
   const portRange = () => meta()?.defaults.public_port_range ?? [1, 65535] as [number, number];
 
@@ -71,16 +83,22 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
     try {
       const created = await createGame({
         game: props.game ?? "minecraft",
+        loader: software(),
         name: name().trim(),
         root: effectiveRoot(),
         mc_version: effectiveVersion(),
-        memory_mb: Number(memory()),
+        memory_mb: isEasyHorizon() ? undefined : Number(memory()),
         public_port: port().trim() ? Number(port()) : undefined,
         accept_eula: eula(),
         motd: motd().trim() || undefined,
       });
       void qc.invalidateQueries({ queryKey: ["games"] });
-      toast.success(`Installing Minecraft ${created.mc_version}`, "Setting up Java, Fabric and the server files. Progress shows on the server page.");
+      toast.success(
+        isEasyHorizon() ? `Installing Easy Horizon for Minecraft ${created.mc_version}` : `Installing Minecraft ${created.mc_version}`,
+        isEasyHorizon()
+          ? "Downloading the Easy Horizon release and preparing the server files. Progress shows on the server page."
+          : "Setting up Java, Fabric and the server files. Progress shows on the server page.",
+      );
       navigate(`/games/${encodeURIComponent(created.id)}`);
     } catch (err) {
       setError(errorMessage(err));
@@ -106,16 +124,20 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
             <Icon name="arrow-left" size={13} /> Server software
           </Link>
         }
-        title={`Install ${props.loader === "fabric" || !props.loader ? "Minecraft Fabric" : "Minecraft"}`}
-        subtitle="Pick a Minecraft version. Kriel installs Java, Fabric and the server files, then starts the server."
+        title={`Install ${isEasyHorizon() ? "Easy Horizon" : "Minecraft Fabric"}`}
+        subtitle={
+          isEasyHorizon()
+            ? "Minecraft 26.4.1 with the Rust-based Easy Horizon server. Works on armv7 Linux only right now."
+            : "Pick a Minecraft version. Kriel installs Java, Fabric and the server files, then starts the server."
+        }
       />
 
-      <Show when={metaQ.isError || versionsQ.isError}>
+      <Show when={metaQ.isError || (!isEasyHorizon() && versionsQ.isError)}>
         <div class="callout callout-danger mb-3" role="alert">
           <Icon name="alert" size={15} class="mt-0.5 shrink-0" />
           <div class="flex flex-col gap-1">
             <span>{errorMessage(metaQ.error ?? versionsQ.error)}</span>
-            <button type="button" class="btn-link text-left text-[12.5px]" onClick={() => { void metaQ.refetch(); void versionsQ.refetch(); }}>
+            <button type="button" class="btn-link text-left text-[12.5px]" onClick={() => { void metaQ.refetch(); if (!isEasyHorizon()) void versionsQ.refetch(); }}>
               Try again
             </button>
           </div>
@@ -134,24 +156,33 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
                 onInput={(e) => setName(e.currentTarget.value)}
               />
             </Field>
-            <Field label="Minecraft version" for="g-version" required error={touched() ? errors().version ?? null : null} hint="Fabric-supported versions from Fabric meta.">
-              <select
-                id="g-version"
-                class="select"
-                value={effectiveVersion()}
-                disabled={versionsQ.isPending || versions().length === 0}
-                onChange={(e) => setMcVersion(e.currentTarget.value)}
-              >
-                <Show when={versions().length === 0}>
-                  <option value="">{versionsQ.isPending ? "Loading versions…" : "No versions available"}</option>
-                </Show>
-                {versions().map((v) => (
-                  <option value={v.version}>
-                    {v.version} · Java {v.java_major}{v.version === versionsQ.data?.recommended ? " (latest)" : ""}
-                  </option>
-                ))}
-              </select>
-            </Field>
+            <Show
+              when={!isEasyHorizon()}
+              fallback={
+                <Field label="Minecraft version" for="g-version" required error={touched() ? errors().version ?? null : null} hint="Easy Horizon Server is built for Minecraft 26.4.1.">
+                  <input id="g-version" class="input mono-input" value={EASY_HORIZON_MC_VERSION} disabled />
+                </Field>
+              }
+            >
+              <Field label="Minecraft version" for="g-version" required error={touched() ? errors().version ?? null : null} hint="Fabric-supported versions from Fabric meta.">
+                <select
+                  id="g-version"
+                  class="select"
+                  value={effectiveVersion()}
+                  disabled={versionsQ.isPending || versions().length === 0}
+                  onChange={(e) => setMcVersion(e.currentTarget.value)}
+                >
+                  <Show when={versions().length === 0}>
+                    <option value="">{versionsQ.isPending ? "Loading versions…" : "No versions available"}</option>
+                  </Show>
+                  {versions().map((v) => (
+                    <option value={v.version}>
+                      {v.version} · Java {v.java_major}{v.version === versionsQ.data?.recommended ? " (latest)" : ""}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </Show>
             <Field label="Server root" for="g-root" required error={touched() ? errors().root ?? null : null} hint="Search and pick an allowed root. Roots come from KRIEL_ALLOWED_ROOTS, or KRIEL_DATA_DIR/game-servers when that is not set.">
               <div class="relative">
                 <input
@@ -257,17 +288,19 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
                 </Show>
               </div>
             </Field>
-            <Field label="Memory (MB)" for="g-memory" required error={touched() ? errors().memory ?? null : null} hint="JVM max heap (-Xmx).">
-              <input
-                id="g-memory"
-                class="input mono-input"
-                type="number"
-                min="256"
-                step="256"
-                value={memory()}
-                onInput={(e) => setMemory(e.currentTarget.value)}
-              />
-            </Field>
+            <Show when={!isEasyHorizon()}>
+              <Field label="Memory (MB)" for="g-memory" required error={touched() ? errors().memory ?? null : null} hint="JVM max heap (-Xmx).">
+                <input
+                  id="g-memory"
+                  class="input mono-input"
+                  type="number"
+                  min="256"
+                  step="256"
+                  value={memory()}
+                  onInput={(e) => setMemory(e.currentTarget.value)}
+                />
+              </Field>
+            </Show>
             <Field label="Public port" for="g-port" error={touched() ? errors().port ?? null : null} hint={`Blank picks the next free port in ${portRange()[0]}–${portRange()[1]}.`}>
               <input
                 id="g-port"
@@ -301,9 +334,20 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
                 <span class="font-medium">Server folder:</span> <span class="mono text-[12px] break-all">{previewDir()}</span>
               </div>
               <div class="hint">
-                Java runtime: <strong>{metaQ.data?.java_provider ?? "BellSoft Liberica JRE"}</strong>
-                {selectedVersion() ? ` · Java ${selectedVersion()!.java_major}` : ""} ({metaQ.data?.platform ?? "?"}/{metaQ.data?.arch ?? "?"}).
-                Kriel uses system or cached Java when the version matches, and installs Fabric.
+                <Show
+                  when={isEasyHorizon()}
+                  fallback={
+                    <>
+                      Java runtime: <strong>{metaQ.data?.java_provider ?? "BellSoft Liberica JRE"}</strong>
+                      {selectedVersion() ? ` · Java ${selectedVersion()!.java_major}` : ""} ({metaQ.data?.platform ?? "?"}/{metaQ.data?.arch ?? "?"}).
+                      Kriel uses system or cached Java when the version matches, and installs Fabric.
+                    </>
+                  }
+                >
+                  Runtime: <strong>Rust (no Java)</strong>. Kriel downloads the latest Easy Horizon Server release and Minecraft{" "}
+                  {EASY_HORIZON_MC_VERSION} game files, then prepares the server on this machine ({metaQ.data?.platform ?? "?"}/{metaQ.data?.arch ?? "?"}).
+                  Easy Horizon currently supports armv7 Linux only.
+                </Show>
               </div>
             </div>
           </div>
@@ -315,7 +359,13 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
               <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noopener noreferrer" class="btn-link">
                 Minecraft End User License Agreement
               </a>
-              . Kriel writes <code class="mono">eula=true</code> into the server folder.
+              .{" "}
+              <Show
+                when={isEasyHorizon()}
+                fallback={<>Kriel writes <code class="mono">eula=true</code> into the server folder.</>}
+              >
+                Kriel passes <code class="mono">--accept-eula</code> when setting up Easy Horizon.
+              </Show>
             </span>
           </label>
           <Show when={touched() && errors().eula}>
@@ -333,7 +383,13 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
             <Link href="/games/new" class="btn btn-ghost">
               Cancel
             </Link>
-            <Button variant="primary" icon="rocket" loading={submitting()} disabled={submitting() || metaQ.isPending || versions().length === 0 || !effectiveRoot()} onClick={() => void submit()}>
+            <Button
+              variant="primary"
+              icon="rocket"
+              loading={submitting()}
+              disabled={submitting() || metaQ.isPending || (!isEasyHorizon() && versions().length === 0) || !effectiveRoot()}
+              onClick={() => void submit()}
+            >
               Install server
             </Button>
           </div>
