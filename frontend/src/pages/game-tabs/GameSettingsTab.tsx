@@ -1,13 +1,13 @@
 import { createSignal, For, Show } from "solid-js";
 import { createMutation, createQuery, useQueryClient } from "@tanstack/solid-query";
-import { deleteGame, getMcLoaders, getMcVersions, updateGame } from "../../lib/endpoints";
+import { deleteGame, getMcLoaders, getMcVersions, updateGame, updateHorizonServer } from "../../lib/endpoints";
 import type { GameServerDetail } from "../../lib/types";
 import { confirmDialog } from "../../lib/confirm";
 import { navigate } from "../../lib/location";
 import { toast, toastError } from "../../lib/toast";
 import { formatDateTime, isValidAppName } from "../../lib/format";
 import { meta } from "../../lib/session";
-import { Button, Card, Field } from "../../components/ui";
+import { Badge, Button, Card, CardHeader, Field } from "../../components/ui";
 import { Icon } from "../../components/icons";
 
 export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () => void }): any {
@@ -86,6 +86,37 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
     },
     onError: (err) => toastError(err, "Could not save settings"),
   }));
+
+  const horizonStatus = () => props.game.horizon_update;
+  const horizonRunning = () => horizonStatus()?.state === "running";
+  const horizonTone = () => {
+    const state = horizonStatus()?.state;
+    if (state === "running") return "blue" as const;
+    if (state === "done") return "green" as const;
+    if (state === "failed") return "red" as const;
+    return "default" as const;
+  };
+  const updateHorizonMut = createMutation(() => ({
+    mutationFn: () => updateHorizonServer(props.game.id),
+    onSuccess: (detail) => {
+      qc.setQueryData(["game", props.game.id], detail);
+      void qc.invalidateQueries({ queryKey: ["games"] });
+      toast.success("Easy Horizon update started", "The server stops during the update and restarts when it finishes.");
+      props.onChanged();
+    },
+    onError: (err) => toastError(err, "Could not update Easy Horizon Server"),
+  }));
+
+  const confirmHorizonUpdate = async () => {
+    const ok = await confirmDialog({
+      title: "Update Easy Horizon Server?",
+      description:
+        "Kriel stops the server, runs ./horizon-server update to download the latest release and rebuild its game files, then starts the server again if it was running. This can take a few minutes.",
+      confirmLabel: "Update server",
+      danger: true,
+    });
+    if (ok) updateHorizonMut.mutate();
+  };
 
   const deleteMut = createMutation(() => ({
     mutationFn: () => deleteGame(props.game.id),
@@ -358,6 +389,58 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
           </div>
         </div>
       </Card>
+
+      <Show when={isEasyHorizon()}>
+        <Card>
+          <CardHeader>
+            <div class="card-title">
+              <Icon name="refresh" size={15} /> Easy Horizon Server updates
+            </div>
+            <Show when={horizonStatus()}>
+              <Badge tone={horizonTone()}>
+                {horizonStatus()!.state === "running"
+                  ? "Updating"
+                  : horizonStatus()!.state === "done"
+                    ? "Updated"
+                    : horizonStatus()!.state === "failed"
+                      ? "Update failed"
+                      : horizonStatus()!.state}
+              </Badge>
+            </Show>
+          </CardHeader>
+          <div class="p-4 flex flex-col gap-3">
+            <p class="hint">
+              Runs <code class="mono">./horizon-server update</code> to download the latest release and rebuild its game files. The server stops
+              first and starts again automatically if it was running.
+            </p>
+            <Show when={horizonStatus()?.message}>
+              <div
+                class={`callout ${horizonStatus()!.state === "failed" ? "callout-danger" : horizonStatus()!.state === "done" ? "callout-success" : "callout-info"}`}
+                role={horizonStatus()!.state === "failed" ? "alert" : undefined}
+              >
+                <Show
+                  when={horizonStatus()!.state === "running"}
+                  fallback={<Icon name={horizonStatus()!.state === "failed" ? "alert" : "check"} size={15} class="mt-0.5 shrink-0" />}
+                >
+                  <span class="spinner mt-0.5 shrink-0" style={{ width: "14px", height: "14px" }} />
+                </Show>
+                <span>{horizonStatus()!.message}</span>
+              </div>
+            </Show>
+            <div class="flex justify-end">
+              <Button
+                variant="primary"
+                icon="download"
+                loading={updateHorizonMut.isPending || horizonRunning()}
+                disabled={updateHorizonMut.isPending || horizonRunning()}
+                onClick={() => void confirmHorizonUpdate()}
+              >
+                {horizonRunning() ? "Updating Easy Horizon..." : "Update Easy Horizon Server"}
+              </Button>
+            </div>
+          </div>
+        </Card>
+      </Show>
 
       <Card>
         <div class="card-header">

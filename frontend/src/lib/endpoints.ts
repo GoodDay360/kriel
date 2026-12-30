@@ -154,6 +154,8 @@ export const startGame = (id: string) => api.post<GameServerDetail>(`/api/games/
 export const stopGame = (id: string) => api.post<GameServerDetail>(`/api/games/${encodeURIComponent(id)}/stop`, {});
 export const restartGame = (id: string) => api.post<GameServerDetail>(`/api/games/${encodeURIComponent(id)}/restart`, {});
 export const killGame = (id: string) => api.post<GameServerDetail>(`/api/games/${encodeURIComponent(id)}/kill`, {});
+export const updateHorizonServer = (id: string) =>
+  api.post<GameServerDetail>(`/api/games/${encodeURIComponent(id)}/update-horizon`, {});
 export const sendGameConsole = (id: string, command: string) =>
   api.post<Record<string, never>>(`/api/games/${encodeURIComponent(id)}/console`, { command });
 

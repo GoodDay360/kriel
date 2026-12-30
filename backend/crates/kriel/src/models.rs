@@ -927,6 +927,15 @@ pub struct GameServerDetail {
     pub accept_eula: bool,
     pub data_dir_env: String,
     pub app: AppDetail,
+    pub horizon_update: Option<HorizonUpdateStatus>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct HorizonUpdateStatus {
+    pub state: String,
+    pub message: Option<String>,
+    pub started_at: i64,
+    pub finished_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]

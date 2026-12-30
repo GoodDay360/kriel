@@ -65,6 +65,7 @@ pub fn routes() -> Router<Arc<ServerState>> {
         .route("/games/{id}/stop", post(stop_game))
         .route("/games/{id}/restart", post(restart_game))
         .route("/games/{id}/kill", post(kill_game))
+        .route("/games/{id}/update-horizon", post(update_horizon))
         .route("/games/{id}/console", post(send_console))
         .route("/games/{id}/backups", get(list_backups).post(run_backup))
         .route("/games/{id}/backups/{filename}/download", get(download_backup))
@@ -173,6 +174,11 @@ async fn kill_game(State(state): State<Arc<ServerState>>, Path(id): Path<String>
     state.manager.kill_app(&id).await?;
     state.audit(&auth.actor, "game.killed", &id, "");
     Ok(Json(game::detail(&state, &id)?))
+}
+
+async fn update_horizon(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx) -> Result<Json<GameServerDetail>, ApiError> {
+    require_admin(&auth)?;
+    Ok(Json(game::start_horizon_update(&state, &id, &auth.actor).await?))
 }
 
 async fn send_console(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx, ApiJson(req): ApiJson<ConsoleCommand>) -> Result<Json<serde_json::Value>, ApiError> {

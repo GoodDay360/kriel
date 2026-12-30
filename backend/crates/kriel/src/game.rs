@@ -4,7 +4,7 @@
 //! Each game server is backed by a hidden Kriel app (kind = "game") so process
 //! supervision, TCP proxying, logs, metrics, port allocation and auto-restart reuse the
 //! existing lightweight runtime without containers or external daemons.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -36,6 +36,28 @@ const MAX_JSON_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_INSTALL_OUTPUT_LINES: usize = 80;
 
 static MC_VERSIONS_CACHE: Mutex<Option<(i64, Vec<McVersionInfo>, Option<String>)>> = Mutex::new(None);
+static HORIZON_UPDATES: Mutex<Option<HashMap<String, HorizonUpdateStatus>>> = Mutex::new(None);
+
+fn horizon_update_status(app_id: &str) -> Option<HorizonUpdateStatus> {
+    HORIZON_UPDATES
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().and_then(|map| map.get(app_id).cloned()))
+}
+
+fn set_horizon_update_status(app_id: &str, status: HorizonUpdateStatus) {
+    if let Ok(mut guard) = HORIZON_UPDATES.lock() {
+        guard.get_or_insert_with(HashMap::new).insert(app_id.to_string(), status);
+    }
+}
+
+fn clear_horizon_update_status(app_id: &str) {
+    if let Ok(mut guard) = HORIZON_UPDATES.lock() {
+        if let Some(map) = guard.as_mut() {
+            map.remove(app_id);
+        }
+    }
+}
 
 fn log_line(state: &ServerState, app_id: &str, line: impl AsRef<str>) {
     let line = line.as_ref();
@@ -1348,7 +1370,141 @@ pub fn detail(state: &ServerState, app_id: &str) -> Result<GameServerDetail, Api
         accept_eula: game.accept_eula,
         data_dir_env: "KRIEL_APP_DATA_DIR".into(),
         app: state.manager.app_detail(state, &app),
+        horizon_update: horizon_update_status(app_id),
     })
+}
+
+pub async fn start_horizon_update(state: &Arc<ServerState>, app_id: &str, actor: &str) -> Result<GameServerDetail, ApiError> {
+    let game = state.db.get_game(app_id)?.ok_or_else(|| ApiError::not_found("game server not found"))?;
+    let app = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("game server app not found"))?;
+    if game.loader != LOADER_EASY_HORIZON {
+        return Err(ApiError::validation("Easy Horizon Server updates are only available for Easy Horizon servers"));
+    }
+    if game.install_state != "ready" {
+        return Err(ApiError::validation("wait for the server installation to finish before updating"));
+    }
+    if horizon_update_status(app_id).map(|s| s.state == "running").unwrap_or(false) {
+        return Err(ApiError::conflict("an Easy Horizon Server update is already running"));
+    }
+    let script = Path::new(&game.server_dir).join("horizon-server");
+    if !script.is_file() {
+        return Err(ApiError::validation("Easy Horizon launcher was not found in the server folder; reinstall the server to repair it"));
+    }
+    let now = now_ms();
+    set_horizon_update_status(
+        app_id,
+        HorizonUpdateStatus {
+            state: "running".into(),
+            message: Some("Updating Easy Horizon Server...".into()),
+            started_at: now,
+            finished_at: None,
+        },
+    );
+    state.audit(actor, "game.horizon_update_started", &app.name, &format!("id={app_id}"));
+    let st = Arc::clone(state);
+    let id = app_id.to_string();
+    let actor_owned = actor.to_string();
+    tokio::spawn(async move {
+        run_horizon_update(st, id, actor_owned).await;
+    });
+    detail(state, app_id)
+}
+
+async fn run_horizon_update(state: Arc<ServerState>, app_id: String, actor: String) {
+    let started_at = horizon_update_status(&app_id).map(|s| s.started_at).unwrap_or_else(now_ms);
+    let result = run_horizon_update_inner(&state, &app_id).await;
+    let now = now_ms();
+    let (state_name, message) = match result {
+        Ok(msg) => {
+            tracing::info!("[game {app_id}] {msg}");
+            ("done", msg)
+        }
+        Err(e) => {
+            tracing::warn!("[game {app_id}] Easy Horizon update failed: {}", e.message);
+            ("failed", e.message)
+        }
+    };
+    set_horizon_update_status(
+        &app_id,
+        HorizonUpdateStatus {
+            state: state_name.into(),
+            message: Some(message.clone()),
+            started_at,
+            finished_at: Some(now),
+        },
+    );
+    if let Ok(Some(app)) = state.db.get_app(&app_id) {
+        if state_name == "done" {
+            state.audit(&actor, "game.horizon_updated", &app.name, &format!("id={app_id} {message}"));
+        } else {
+            state.audit(&actor, "game.horizon_update_failed", &app.name, &format!("id={app_id} {message}"));
+        }
+    }
+}
+
+async fn run_horizon_update_inner(state: &Arc<ServerState>, app_id: &str) -> Result<String, ApiError> {
+    let game = state.db.get_game(app_id)?.ok_or_else(|| ApiError::not_found("game server not found"))?;
+    let app = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("game server app not found"))?;
+    let server_dir = PathBuf::from(&game.server_dir);
+    let script = server_dir.join("horizon-server");
+    if !script.is_file() {
+        return Err(ApiError::validation("Easy Horizon launcher was not found in the server folder; reinstall the server to repair it"));
+    }
+    let live = state.manager.runtime_status(app_id);
+    let was_running = app.desired_state == DesiredState::Running
+        || matches!(live.state, AppState::Starting | AppState::Running | AppState::Healthy | AppState::Unhealthy);
+    if was_running {
+        state.manager.stop_app(app_id).await?;
+    }
+    if state.db.get_app(app_id)?.is_none() {
+        return Err(ApiError::not_found("game server was deleted during update"));
+    }
+    log_line(state, app_id, "Updating Easy Horizon Server (downloads the latest release and rebuilds its game files)...");
+    let mut cmd = tokio::process::Command::new("bash");
+    cmd.arg(&script)
+        .arg("update")
+        .arg("--name")
+        .arg(EASY_HORIZON_SERVER_NAME)
+        .arg("--accept-eula")
+        .arg("--port")
+        .arg(app.internal_port.to_string())
+        .current_dir(&server_dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let output = run_install_command(
+        state,
+        app_id,
+        &mut cmd,
+        EASY_HORIZON_INSTALL_TIMEOUT_SECS,
+        "Easy Horizon update",
+        "Easy Horizon update with bash (install bash, curl, tar and sha256sum)",
+    )
+    .await?;
+    log_command_output(state, app_id, "easy-horizon-update", &output);
+    if !output.status.success() {
+        return Err(ApiError::internal(format!("Easy Horizon update exited with {}", exit_code_label(&output))));
+    }
+    if state.db.get_app(app_id)?.is_none() {
+        return Err(ApiError::not_found("game server was deleted during update"));
+    }
+    if was_running {
+        log_line(state, app_id, "Update complete. Restarting Easy Horizon Server...");
+        match state.manager.start_app(app_id).await {
+            Ok(()) => {
+                log_line(state, app_id, "Updated and restarted Easy Horizon Server.");
+                Ok("Updated and restarted Easy Horizon Server.".into())
+            }
+            Err(e) => {
+                let message = format!("Easy Horizon Server was updated, but could not start again: {}", e.message);
+                log_line(state, app_id, &message);
+                Err(ApiError::internal(message))
+            }
+        }
+    } else {
+        log_line(state, app_id, "Update complete. Server is stopped.");
+        Ok("Updated. Start the server to use the new build.".into())
+    }
 }
 
 pub fn list(state: &ServerState) -> Result<Vec<GameServerSummary>, ApiError> {
@@ -1838,6 +1994,7 @@ pub async fn delete(state: &Arc<ServerState>, app_id: &str, actor: &str) -> Resu
     let app = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("game server app not found"))?;
     state.manager.remove_app_runtime(app_id).await;
     state.db.delete_app(app_id)?;
+    clear_horizon_update_status(app_id);
     let releases = state.releases_dir().join(app_id);
     let _ = fs::remove_dir_all(&releases);
     // Only remove a folder inside one of the configured game roots.

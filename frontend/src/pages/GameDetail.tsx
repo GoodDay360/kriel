@@ -35,6 +35,7 @@ export function GameDetailPage(props: { id: string }): any {
       if (!d) return false;
       if (d.install_state === "installing") return 1000;
       if (d.install_state === "failed") return false;
+      if (d.horizon_update?.state === "running") return 1500;
       return 4000;
     },
     retry: (count, err) => !(err instanceof ApiError && err.status === 404) && count < 1,

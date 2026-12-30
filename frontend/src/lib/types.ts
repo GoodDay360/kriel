@@ -499,12 +499,20 @@ export interface GameServerSummary {
   updated_at: number;
 }
 
+export interface HorizonUpdateStatus {
+  state: string;
+  message: string | null;
+  started_at: number;
+  finished_at: number | null;
+}
+
 export interface GameServerDetail extends GameServerSummary {
   install_log: string;
   motd: string;
   accept_eula: boolean;
   data_dir_env: string;
   app: AppDetail;
+  horizon_update: HorizonUpdateStatus | null;
 }
 
 export interface GameCreate {
