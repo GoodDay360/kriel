@@ -548,10 +548,6 @@ export function OverviewPage(): any {
               <Badge>{games().length}</Badge>
             </Show>
           </div>
-          <Link href="/games/new" class="btn btn-ghost btn-sm">
-            <Icon name="plus" size={14} />
-            New game server
-          </Link>
         </div>
         <Show when={gamesQuery.isError}>
           <ErrorBox message={errorMessage(gamesQuery.error)} onRetry={() => void gamesQuery.refetch()} />
