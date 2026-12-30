@@ -7,7 +7,7 @@ import { navigate } from "../../lib/location";
 import { toast, toastError } from "../../lib/toast";
 import { formatDateTime, isValidAppName } from "../../lib/format";
 import { meta } from "../../lib/session";
-import { Badge, Button, Card, CardHeader, Field } from "../../components/ui";
+import { Badge, Button, Card, Field } from "../../components/ui";
 import { Icon } from "../../components/icons";
 
 export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () => void }): any {
@@ -375,6 +375,55 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
             <div class="section-label mb-1">Launch command preview</div>
             <code class="mono text-[11.5px] break-all">{launchPreview()}</code>
           </div>
+          <Show when={isEasyHorizon()}>
+            <div class="rounded-xl p-3 flex flex-col gap-3" style={{ background: "var(--bg)", border: "1px solid var(--border)" }}>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="font-semibold text-[13px] flex flex-wrap items-center gap-2">
+                    <Icon name="refresh" size={14} /> Easy Horizon Server update
+                    <Show when={horizonStatus()}>
+                      <Badge tone={horizonTone()}>
+                        {horizonStatus()!.state === "running"
+                          ? "Updating"
+                          : horizonStatus()!.state === "done"
+                            ? "Updated"
+                            : horizonStatus()!.state === "failed"
+                              ? "Update failed"
+                              : horizonStatus()!.state}
+                      </Badge>
+                    </Show>
+                  </div>
+                  <div class="hint mt-0.5">
+                    Runs <code class="mono">./horizon-server update</code> to download the latest release and rebuild its game files. The
+                    server stops first and starts again automatically if it was running.
+                  </div>
+                </div>
+                <Button
+                  variant="soft"
+                  icon="download"
+                  loading={updateHorizonMut.isPending || horizonRunning()}
+                  disabled={updateHorizonMut.isPending || horizonRunning()}
+                  onClick={() => void confirmHorizonUpdate()}
+                >
+                  {horizonRunning() ? "Updating Easy Horizon..." : "Update Easy Horizon Server"}
+                </Button>
+              </div>
+              <Show when={horizonStatus()?.message}>
+                <div
+                  class={`callout ${horizonStatus()!.state === "failed" ? "callout-danger" : horizonStatus()!.state === "done" ? "callout-success" : "callout-info"}`}
+                  role={horizonStatus()!.state === "failed" ? "alert" : undefined}
+                >
+                  <Show
+                    when={horizonStatus()!.state === "running"}
+                    fallback={<Icon name={horizonStatus()!.state === "failed" ? "alert" : "check"} size={15} class="mt-0.5 shrink-0" />}
+                  >
+                    <span class="spinner mt-0.5 shrink-0" style={{ width: "14px", height: "14px" }} />
+                  </Show>
+                  <span>{horizonStatus()!.message}</span>
+                </div>
+              </Show>
+            </div>
+          </Show>
           <div class="flex justify-end">
             <Button
               variant="primary"
@@ -389,58 +438,6 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
           </div>
         </div>
       </Card>
-
-      <Show when={isEasyHorizon()}>
-        <Card>
-          <CardHeader>
-            <div class="card-title">
-              <Icon name="refresh" size={15} /> Easy Horizon Server updates
-            </div>
-            <Show when={horizonStatus()}>
-              <Badge tone={horizonTone()}>
-                {horizonStatus()!.state === "running"
-                  ? "Updating"
-                  : horizonStatus()!.state === "done"
-                    ? "Updated"
-                    : horizonStatus()!.state === "failed"
-                      ? "Update failed"
-                      : horizonStatus()!.state}
-              </Badge>
-            </Show>
-          </CardHeader>
-          <div class="p-4 flex flex-col gap-3">
-            <p class="hint">
-              Runs <code class="mono">./horizon-server update</code> to download the latest release and rebuild its game files. The server stops
-              first and starts again automatically if it was running.
-            </p>
-            <Show when={horizonStatus()?.message}>
-              <div
-                class={`callout ${horizonStatus()!.state === "failed" ? "callout-danger" : horizonStatus()!.state === "done" ? "callout-success" : "callout-info"}`}
-                role={horizonStatus()!.state === "failed" ? "alert" : undefined}
-              >
-                <Show
-                  when={horizonStatus()!.state === "running"}
-                  fallback={<Icon name={horizonStatus()!.state === "failed" ? "alert" : "check"} size={15} class="mt-0.5 shrink-0" />}
-                >
-                  <span class="spinner mt-0.5 shrink-0" style={{ width: "14px", height: "14px" }} />
-                </Show>
-                <span>{horizonStatus()!.message}</span>
-              </div>
-            </Show>
-            <div class="flex justify-end">
-              <Button
-                variant="primary"
-                icon="download"
-                loading={updateHorizonMut.isPending || horizonRunning()}
-                disabled={updateHorizonMut.isPending || horizonRunning()}
-                onClick={() => void confirmHorizonUpdate()}
-              >
-                {horizonRunning() ? "Updating Easy Horizon..." : "Update Easy Horizon Server"}
-              </Button>
-            </div>
-          </div>
-        </Card>
-      </Show>
 
       <Card>
         <div class="card-header">
