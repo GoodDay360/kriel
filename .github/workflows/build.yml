@@ -252,6 +252,17 @@ jobs:
           (cd frontend-dist && zip -r "../kriel-frontend-${VERSION}.zip" .)
           ls -lh "kriel-frontend-${VERSION}.zip"
 
+      - name: Create SHA256SUMS
+        run: |
+          set -euo pipefail
+          FRONTEND_ZIP="kriel-frontend-${VERSION}.zip"
+          sha256sum \
+            dist/kriel-server-linux-amd64 \
+            dist/kriel-server-linux-armv7 \
+            "$FRONTEND_ZIP" \
+            | sed 's#  dist/#  #' > SHA256SUMS
+          cat SHA256SUMS
+
       - name: Create draft release if missing
         env:
           GH_TOKEN: ${{ github.token }}
@@ -296,6 +307,7 @@ jobs:
             dist/kriel-server-linux-amd64 \
             dist/kriel-server-linux-armv7 \
             "$FRONTEND_ZIP" \
+            SHA256SUMS \
             --repo "$GH_REPO" \
             --clobber
 

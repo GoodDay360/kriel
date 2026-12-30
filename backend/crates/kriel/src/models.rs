@@ -679,6 +679,31 @@ pub struct SettingsEnv {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct UpdateInfo {
+    pub current_version: String,
+    pub latest_version: Option<String>,
+    pub update_available: bool,
+    pub can_install: bool,
+    pub installing: bool,
+    pub asset_name: Option<String>,
+    pub asset_size: Option<u64>,
+    pub release_url: Option<String>,
+    pub published_at: Option<String>,
+    pub release_notes: String,
+    pub checked_at: i64,
+    pub auto_update: String,
+    pub install_note: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct UpdateInstallResponse {
+    pub from_version: String,
+    pub to_version: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct SystemdProposed {
     pub name: String,
     pub unit_files: Vec<String>,

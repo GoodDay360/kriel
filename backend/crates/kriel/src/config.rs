@@ -42,6 +42,8 @@ pub const ENV_VARS: &[EnvVarDesc] = &[
     EnvVarDesc { key: "KRIEL_METRICS_RETENTION", description: "How long metrics are kept before deletion, e.g. 7d.", secret: false },
     EnvVarDesc { key: "KRIEL_LOG_RETENTION", description: "How long state events, audit log and deploy logs are kept, e.g. 7d.", secret: false },
     EnvVarDesc { key: "KRIEL_LOG_LEVEL", description: "Backend tracing level: trace, debug, info, warn or error.", secret: false },
+    EnvVarDesc { key: "KRIEL_AUTO_UPDATE", description: "Self-update mode: off, check (show update notice) or apply (download, install and restart automatically).", secret: false },
+    EnvVarDesc { key: "KRIEL_UPDATE_INTERVAL", description: "How often Kriel checks GitHub releases for a newer version, e.g. 6h, 1d or 30m.", secret: false },
     EnvVarDesc { key: "KRIEL_ADMIN_USER", description: "Admin username used only when creating the account on first run.", secret: false },
     EnvVarDesc { key: "KRIEL_ADMIN_PASSWORD", description: "Admin password used only when creating the account on first run, then ignored (remove it).", secret: true },
 ];
@@ -58,6 +60,25 @@ pub const DEFAULT_SERVER_PORT: u16 = 8080;
 pub const DEFAULT_COOKIE_SECURE: &str = "auto";
 pub const DEFAULT_COOKIE_SAMESITE: &str = "auto";
 pub const DEFAULT_LOG_LEVEL: &str = "info";
+pub const DEFAULT_AUTO_UPDATE: &str = "check";
+pub const DEFAULT_UPDATE_INTERVAL: &str = "6h";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoUpdateMode {
+    Off,
+    Check,
+    Apply,
+}
+
+impl AutoUpdateMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            AutoUpdateMode::Off => "off",
+            AutoUpdateMode::Check => "check",
+            AutoUpdateMode::Apply => "apply",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SameSite {
@@ -96,6 +117,8 @@ pub struct Config {
     pub metrics_retention: Duration,
     pub log_retention: Duration,
     pub log_level: String,
+    pub auto_update: AutoUpdateMode,
+    pub update_interval: Duration,
     pub admin_user: String,
     pub admin_password: Option<String>,
     pub env_file_path: PathBuf,
@@ -300,6 +323,21 @@ impl Config {
             return Err(err(format!("invalid KRIEL_LOG_LEVEL='{log_level}': expected trace, debug, info, warn or error")));
         }
 
+        let auto_update_str = get("KRIEL_AUTO_UPDATE").unwrap_or_else(|| DEFAULT_AUTO_UPDATE.to_string()).to_ascii_lowercase();
+        let auto_update = match auto_update_str.as_str() {
+            "off" | "false" | "no" | "0" => AutoUpdateMode::Off,
+            "check" | "notify" | "true" | "yes" | "1" => AutoUpdateMode::Check,
+            "apply" | "auto" => AutoUpdateMode::Apply,
+            _ => return Err(err(format!("invalid KRIEL_AUTO_UPDATE='{auto_update_str}': expected off, check or apply"))),
+        };
+        let update_interval = parse_duration(
+            "KRIEL_UPDATE_INTERVAL",
+            get("KRIEL_UPDATE_INTERVAL").as_deref().unwrap_or(DEFAULT_UPDATE_INTERVAL),
+        )?;
+        if update_interval < Duration::from_secs(60) {
+            return Err(err("invalid KRIEL_UPDATE_INTERVAL: must be at least 1m"));
+        }
+
         let admin_user = get("KRIEL_ADMIN_USER").unwrap_or_else(|| DEFAULT_ADMIN_USER.to_string());
         if admin_user.len() > 64 || admin_user.chars().any(|c| c.is_whitespace() || c.is_control()) {
             return Err(err("invalid KRIEL_ADMIN_USER: 1-64 characters, no whitespace"));
@@ -330,6 +368,8 @@ impl Config {
             metrics_retention,
             log_retention,
             log_level,
+            auto_update,
+            update_interval,
             admin_user,
             admin_password,
             env_file_path,
@@ -375,6 +415,8 @@ impl Config {
         values.insert("KRIEL_METRICS_RETENTION", format_duration_secs(self.metrics_retention.as_secs()));
         values.insert("KRIEL_LOG_RETENTION", format_duration_secs(self.log_retention.as_secs()));
         values.insert("KRIEL_LOG_LEVEL", self.log_level.clone());
+        values.insert("KRIEL_AUTO_UPDATE", self.auto_update.as_str().to_string());
+        values.insert("KRIEL_UPDATE_INTERVAL", format_duration_secs(self.update_interval.as_secs()));
         values.insert("KRIEL_ADMIN_USER", self.admin_user.clone());
         values.insert(
             "KRIEL_ADMIN_PASSWORD",

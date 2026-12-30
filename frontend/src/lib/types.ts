@@ -386,6 +386,29 @@ export interface SettingsEnv {
   values: SettingsEnvValue[];
 }
 
+export interface UpdateInfo {
+  current_version: string;
+  latest_version: string | null;
+  update_available: boolean;
+  can_install: boolean;
+  installing: boolean;
+  asset_name: string | null;
+  asset_size: number | null;
+  release_url: string | null;
+  published_at: string | null;
+  release_notes: string;
+  checked_at: number;
+  auto_update: string;
+  install_note: string | null;
+  error: string | null;
+}
+
+export interface UpdateInstallResponse {
+  from_version: string;
+  to_version: string;
+  message: string;
+}
+
 export interface FsListing {
   path: string | null;
   parent: string | null;

@@ -86,6 +86,7 @@ fn run_direct(env_path: Option<std::path::PathBuf>) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    let restart_config = config.clone();
     let res = rt.block_on(async move {
         kriel::server::run_server(config, async {
             #[cfg(unix)]
@@ -111,7 +112,8 @@ fn run_direct(env_path: Option<std::path::PathBuf>) -> ExitCode {
         .await
     });
     match res {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(kriel::server::RunOutcome::Stopped) => ExitCode::SUCCESS,
+        Ok(kriel::server::RunOutcome::Restart) => kriel::update::exit_for_restart(&restart_config),
         Err(e) => {
             eprintln!("error: {e}");
             ExitCode::from(1)

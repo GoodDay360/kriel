@@ -9,6 +9,12 @@ use crate::state::AppState;
 /// SIGTERM never hangs on open browser connections.
 const SERVER_SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunOutcome {
+    Stopped,
+    Restart,
+}
+
 pub fn init_tracing_stderr(level: &str) {
     let filter = tracing_subscriber::EnvFilter::try_new(format!("{level},hyper=warn,hyper_util=warn,h2=warn")).unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
     let _ = tracing_subscriber::fmt().with_env_filter(filter).with_target(false).with_writer(std::io::stderr).try_init();
@@ -32,7 +38,7 @@ pub fn init_tracing_file(config: &Config) -> Result<(), String> {
 /// immediately), wait briefly for regular HTTP responses to finish, abort the listener if
 /// anything is still open, then stop app processes and proxies. Open browser tabs holding
 /// `/api/stream` or `/api/apps/{id}/logs/stream` connections therefore cannot block Ctrl+C.
-pub async fn run_server(config: Config, shutdown: impl Future<Output = ()> + Send + 'static) -> Result<(), String> {
+pub async fn run_server(config: Config, shutdown: impl Future<Output = ()> + Send + 'static) -> Result<RunOutcome, String> {
     let state = AppState::new(config.clone())?;
     state.manager.startup().await?;
     // Any game install that was in progress when Kriel stopped cannot resume on its own.
@@ -51,6 +57,10 @@ pub async fn run_server(config: Config, shutdown: impl Future<Output = ()> + Sen
     {
         let st = state.clone();
         tokio::spawn(async move { crate::game_backup::backup_loop(st).await });
+    }
+    {
+        let st = state.clone();
+        tokio::spawn(async move { crate::update::auto_update_loop(st).await });
     }
     let bind_addr = config.server_addr();
     let listener = tokio::net::TcpListener::bind(bind_addr)
@@ -74,21 +84,36 @@ pub async fn run_server(config: Config, shutdown: impl Future<Output = ()> + Sen
     }));
     let mut serve_task = serve_task;
     tokio::pin!(shutdown);
+    let mut restart_rx = state.restart_tx.subscribe();
+    let restart_wait = async move {
+        loop {
+            if *restart_rx.borrow() {
+                break;
+            }
+            if restart_rx.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    tokio::pin!(restart_wait);
 
-    let shutdown_requested = tokio::select! {
-        _ = &mut shutdown => true,
+    let (shutdown_requested, restart_requested) = tokio::select! {
+        _ = &mut shutdown => (true, false),
+        _ = &mut restart_wait => (false, true),
         res = &mut serve_task => {
             // The dashboard listener ended on its own (error or unexpected exit).
             let _ = state.shutdown_tx.send(true);
             state.manager.shutdown().await;
             return match res {
-                Ok(Ok(())) => Ok(()),
+                Ok(Ok(())) => Ok(RunOutcome::Stopped),
                 Ok(Err(e)) => Err(format!("dashboard server error: {e}")),
                 Err(e) => Err(format!("dashboard server task failed: {e}")),
             };
         }
     };
-    if shutdown_requested {
+    if restart_requested {
+        tracing::info!("restart requested to apply an update; stopping apps and proxies");
+    } else if shutdown_requested {
         tracing::info!("shutdown requested; stopping apps and proxies");
     }
 
@@ -109,6 +134,11 @@ pub async fn run_server(config: Config, shutdown: impl Future<Output = ()> + Sen
 
     // 3. Stop apps and close app proxy listeners.
     state.manager.shutdown().await;
-    tracing::info!("Kriel stopped");
-    Ok(())
+    if restart_requested {
+        tracing::info!("Kriel stopped for update restart");
+        Ok(RunOutcome::Restart)
+    } else {
+        tracing::info!("Kriel stopped");
+        Ok(RunOutcome::Stopped)
+    }
 }

@@ -1,10 +1,13 @@
 import { createSignal, For, Show } from "solid-js";
 import { createMutation, createQuery, useQueryClient } from "@tanstack/solid-query";
 import {
+  checkUpdate,
   createToken,
   getAudit,
   getSettingsEnv,
   getTokens,
+  getUpdateInfo,
+  installUpdate,
   postPassword,
   revokeToken,
 } from "../lib/endpoints";
@@ -22,7 +25,7 @@ import { formatDateTime, timeAgo } from "../lib/format";
 function groupForEnvKey(key: string): string {
   const k = key.replace(/^KRIEL_/, "");
   if (/ADDR|PORT|CORS|SERVE_FRONTEND|COOKIE/.test(k)) return "Network & dashboard";
-  if (/DATA_DIR|ALLOWED_ROOTS|UPLOAD_SIZE|KEEP_RELEASES|METRICS_RETENTION|LOG_RETENTION|LOG_LEVEL|ENV_FILE/.test(k)) return "Storage & runtime";
+  if (/DATA_DIR|ALLOWED_ROOTS|UPLOAD_SIZE|KEEP_RELEASES|METRICS_RETENTION|LOG_RETENTION|LOG_LEVEL|AUTO_UPDATE|UPDATE_INTERVAL|ENV_FILE/.test(k)) return "Storage & runtime";
   if (/SECRET_KEY|ADMIN/.test(k)) return "Security & admin";
   return "Other";
 }
@@ -547,12 +550,210 @@ function AuditCard(): any {
   );
 }
 
+function UpdateCard(): any {
+  const qc = useQueryClient();
+  const updateQ = createQuery(() => ({
+    queryKey: ["update"],
+    queryFn: getUpdateInfo,
+  }));
+  const info = () => updateQ.data;
+  const tone = () => {
+    const d = info();
+    if (!d) return "default" as const;
+    if (d.error) return "red" as const;
+    if (d.update_available) return "yellow" as const;
+    return "green" as const;
+  };
+  const modeLabel = () => {
+    const mode = info()?.auto_update ?? "check";
+    if (mode === "apply") return "Auto apply";
+    if (mode === "off") return "Automatic checks off";
+    return "Check only";
+  };
+  const sizeLabel = (bytes: number | null) =>
+    bytes ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : null;
+  const notes = () => (info()?.release_notes ?? "").trim();
+
+  const checkMut = createMutation(() => ({
+    mutationFn: checkUpdate,
+    onSuccess: (res) => {
+      qc.setQueryData(["update"], res);
+      if (res.error) toast.error("Could not check for updates", res.error);
+      else if (res.update_available) toast.info(`Kriel ${res.latest_version} is available`, "Install it from the Kriel updates card.");
+      else toast.success("Kriel is up to date");
+    },
+    onError: (err) => toastError(err, "Could not check for updates"),
+  }));
+
+  const installMut = createMutation(() => ({
+    mutationFn: installUpdate,
+    onSuccess: (res) => {
+      toast.success("Update installed", res.message);
+      window.setTimeout(() => window.location.reload(), 5000);
+    },
+    onError: (err) => toastError(err, "Could not install update"),
+  }));
+
+  const confirmInstall = async () => {
+    const d = info();
+    if (!d?.latest_version) return;
+    const ok = await confirmDialog({
+      title: `Install Kriel ${d.latest_version}?`,
+      description:
+        "Kriel will download the release, verify its SHA-256 checksum, replace its binary and restart. Running apps and game servers stop briefly during the restart.",
+      confirmLabel: "Install and restart",
+      danger: true,
+    });
+    if (ok) installMut.mutate();
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <div class="card-title">
+          <Icon name="refresh" size={15} /> Kriel updates
+          <Show when={info()}>
+            {(d) => (
+              <Badge tone={tone()}>
+                {d().error ? "Check failed" : d().update_available ? "Update available" : "Up to date"}
+              </Badge>
+            )}
+          </Show>
+        </div>
+        <Button
+          size="sm"
+          variant="ghost"
+          icon="refresh"
+          loading={checkMut.isPending || updateQ.isFetching}
+          disabled={checkMut.isPending || !!info()?.installing}
+          onClick={() => checkMut.mutate()}
+          title="Check GitHub for a newer release"
+        >
+          Check now
+        </Button>
+      </CardHeader>
+      <div class="p-4 flex flex-col gap-3.5">
+        <Show when={updateQ.isPending}>
+          <div class="flex flex-col gap-2">
+            <Skeleton style={{ height: "28px" }} />
+            <Skeleton style={{ height: "44px" }} />
+          </div>
+        </Show>
+        <Show when={updateQ.isError}>
+          <ErrorBox message={errorMessage(updateQ.error)} onRetry={() => void updateQ.refetch()} />
+        </Show>
+        <Show when={info()}>
+          {(d) => (
+            <>
+              <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
+                <span>
+                  Running <span class="mono font-semibold">v{d().current_version}</span>
+                </span>
+                <Show when={d().latest_version}>
+                  <span>
+                    Latest published <span class="mono font-semibold">v{d().latest_version}</span>
+                  </span>
+                </Show>
+                <Badge>{modeLabel()}</Badge>
+              </div>
+
+              <Show when={d().error}>
+                <div class="callout callout-warn">
+                  <Icon name="alert" size={15} class="mt-0.5 shrink-0" />
+                  <span>Could not check GitHub releases: {d().error}</span>
+                </div>
+              </Show>
+
+              <Show when={!d().error && d().update_available}>
+                <div class="callout callout-info">
+                  <Icon name="download" size={15} class="mt-0.5 shrink-0" />
+                  <div class="flex flex-col gap-1.5 min-w-0">
+                    <div>
+                      <span class="font-semibold">Kriel v{d().latest_version} is available.</span>
+                      <Show when={d().asset_name}>
+                        {(asset) => (
+                          <span>
+                            {" "}
+                            Asset <span class="mono">{asset()}</span>
+                            {d().asset_size ? ` (${sizeLabel(d().asset_size)})` : ""}.
+                          </span>
+                        )}
+                      </Show>
+                    </div>
+                    <Show
+                      when={d().can_install && !d().install_note}
+                      fallback={
+                        <div class="hint">{d().install_note ?? "Automatic install is not available for this platform."}</div>
+                      }
+                    >
+                      <div class="hint">
+                        Kriel will download the release, verify its SHA-256 checksum, replace its binary and restart. Running apps and
+                        game servers stop briefly during the restart.
+                      </div>
+                    </Show>
+                  </div>
+                </div>
+              </Show>
+
+              <Show when={!d().error && !d().update_available && d().latest_version}>
+                <div class="hint">No newer published release found.</div>
+              </Show>
+
+              <Show when={notes()}>
+                <div>
+                  <div class="section-label mb-1.5">Release notes</div>
+                  <div
+                    class="rounded-xl p-3 text-[12.5px] whitespace-pre-wrap break-words"
+                    style={{
+                      background: "var(--bg)",
+                      border: "1px solid var(--border)",
+                      "max-height": "180px",
+                      "overflow-y": "auto",
+                    }}
+                  >
+                    {notes()}
+                  </div>
+                </div>
+              </Show>
+
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="hint text-[11.5px]">
+                  Checked {timeAgo(d().checked_at)}. Configure with <code class="mono">KRIEL_AUTO_UPDATE</code> and{" "}
+                  <code class="mono">KRIEL_UPDATE_INTERVAL</code>.
+                </span>
+                <div class="flex items-center gap-2">
+                  <Show when={d().release_url}>
+                    <a href={d().release_url!} target="_blank" rel="noopener noreferrer" class="btn-link text-[12.5px]">
+                      View release
+                    </a>
+                  </Show>
+                  <Show when={d().update_available && d().can_install}>
+                    <Button
+                      variant="primary"
+                      icon="download"
+                      loading={installMut.isPending || d().installing}
+                      disabled={installMut.isPending || d().installing}
+                      onClick={() => void confirmInstall()}
+                    >
+                      Install update
+                    </Button>
+                  </Show>
+                </div>
+              </div>
+            </>
+          )}
+        </Show>
+      </div>
+    </Card>
+  );
+}
+
 export function SettingsPage(): any {
   return (
     <div class="page" style={{ "max-width": "1040px" }}>
       <PageHeader
         title="Settings"
-        subtitle="Appearance, account security, API tokens and read-only backend configuration."
+        subtitle="Appearance, account security, updates, API tokens and read-only backend configuration."
       />
       <div class="flex flex-col gap-3.5">
         <Card>
@@ -569,6 +770,7 @@ export function SettingsPage(): any {
         </Card>
 
         <AccountCard />
+        <UpdateCard />
         <TokensCard />
         <BackendConfigCard />
         <FirewallCard />

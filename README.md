@@ -80,6 +80,7 @@ Non-goals and deliberate constraints:
 - **Built-in proxy:** HTTP reverse proxy (including WebSocket/HTTP upgrades), explicit WebSocket mode, raw TCP forwarding and UDP relay on public ports; upstream apps only listen on loopback internal ports.
 - **Scale to zero:** apps with idle sleep stop after a quiet period and wake on the next request. While an app is cold-starting, incoming connections are held until it is ready or the start attempt fails.
 - **Reliability:** health checks (`none`, `tcp`, `http`), restart policies (`never`, `on-failure`, `always`), crash handling, state history and live state events.
+- **Self-update:** checks published GitHub releases against the running version (`KRIEL_AUTO_UPDATE=check` by default; `off` or `apply` also available) and shows an update card in Settings with release notes and an Install update button. Installing downloads the matching Linux amd64/armv7 binary, verifies the release `SHA256SUMS`, replaces the executable and restarts Kriel gracefully; container installs and unsupported platforms show a manual-update note instead.
 - **Observability:** live app logs over SSE with search/filter/download and rotated on-disk log files; per-app request/latency/status/CPU/memory/threads/FD metrics; host CPU, memory, disk, load and temperature metrics; deploy logs.
 - **Configuration in the dashboard:** app environment variables with encrypted secrets at rest, `.env` import/export, a `.env` file inside each app's data folder, read-only view of backend settings, API tokens and audit log.
 - **Security:** first-run admin setup, Argon2id password hashing, HttpOnly session cookie plus CSRF tokens, scoped API tokens, login rate limiting, encrypted app secrets.
@@ -288,6 +289,8 @@ Files:
 | `KRIEL_METRICS_RETENTION` | `7d` | How long metrics are retained before deletion, e.g. `7d`, `24h`, `30m` or `90s` (must be > 0). |
 | `KRIEL_LOG_RETENTION` | `7d` | Retention for state events, audit log entries and deploy logs, and age threshold for rotated app log files (e.g. `7d`, `24h`). |
 | `KRIEL_LOG_LEVEL` | `info` | Backend tracing level: `trace`, `debug`, `info`, `warn` or `error`. |
+| `KRIEL_AUTO_UPDATE` | `check` | Self-update mode: `off`, `check` (check on startup and periodically, show an update notice in Settings) or `apply` (also download, verify, install and restart automatically). |
+| `KRIEL_UPDATE_INTERVAL` | `6h` | How often Kriel checks GitHub releases for a newer version (for example `6h`, `1d`, `30m`). |
 | `KRIEL_ADMIN_USER` | `admin` | Username used only when creating the initial admin account on first run. |
 | `KRIEL_ADMIN_PASSWORD` | empty | Password used only to create the initial admin account when no account exists yet (at least 8 characters). If empty, the dashboard opens first-run setup. Once an account exists this variable is ignored; remove it from `.env`. |
 

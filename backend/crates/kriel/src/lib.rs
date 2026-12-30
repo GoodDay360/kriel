@@ -21,4 +21,5 @@ pub mod service;
 pub mod state;
 pub mod supervisor;
 pub mod systemd_import;
+pub mod update;
 pub mod urlfetch;

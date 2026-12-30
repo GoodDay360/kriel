@@ -177,6 +177,25 @@ function mockFetch(input: RequestInfo | URL): Promise<Response> {
       }),
     );
   if (/\/api\/tokens/.test(url)) return Promise.resolve(response([]));
+  if (/\/api\/update/.test(url))
+    return Promise.resolve(
+      response({
+        current_version: "0.1.0",
+        latest_version: "0.1.0",
+        update_available: false,
+        can_install: false,
+        installing: false,
+        asset_name: null,
+        asset_size: null,
+        release_url: "https://github.com/GoodDay360/kriel/releases/tag/v0.1.0",
+        published_at: new Date(now).toISOString(),
+        release_notes: "",
+        checked_at: now,
+        auto_update: "check",
+        install_note: null,
+        error: null,
+      }),
+    );
   if (/\/api\/fs\/list/.test(url)) return Promise.resolve(response({ path: null, parent: null, roots: ["/srv"], entries: [] }));
   if (/\/api\/games\/meta/.test(url))
     return Promise.resolve(
@@ -335,6 +354,8 @@ describe("app smoke", () => {
     expect(root.textContent).toContain("Page not found");
     await go("/settings");
     expect(root.textContent).toContain("Appearance");
+    expect(root.textContent).toContain("Kriel updates");
+    expect(root.textContent).toContain("Up to date");
     expect(root.textContent).toContain("API tokens");
     expect(root.textContent).toContain("KRIEL_SERVER_HOST");
     expect(root.textContent).toContain("KRIEL_SERVER_PORT");

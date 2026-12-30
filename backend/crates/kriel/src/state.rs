@@ -30,6 +30,8 @@ pub struct AppState {
     pub events_tx: broadcast::Sender<ServerEvent>,
     /// Flipped to true during graceful shutdown so open SSE streams end immediately.
     pub shutdown_tx: tokio::sync::watch::Sender<bool>,
+    /// Flipped to true when Kriel should stop and restart itself (self-update).
+    pub restart_tx: tokio::sync::watch::Sender<bool>,
     pub started_at: i64,
     pub data_version: &'static str,
 }
@@ -77,6 +79,7 @@ impl AppState {
 
         let (events_tx, _) = broadcast::channel(1024);
         let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+        let (restart_tx, _) = tokio::sync::watch::channel(false);
         let host_metrics = Arc::new(platform::HostMetricsSource::new(&config.data_dir));
         let state = Arc::new_cyclic(|weak: &Weak<AppState>| {
             let manager = Arc::new(AppManager::new(weak.clone()));
@@ -91,6 +94,7 @@ impl AppState {
                 host_metrics,
                 events_tx,
                 shutdown_tx,
+                restart_tx,
                 started_at: now_ms(),
                 data_version: env!("CARGO_PKG_VERSION"),
             }
@@ -127,6 +131,10 @@ impl AppState {
 
     pub fn shutdown_sender(&self) -> tokio::sync::watch::Sender<bool> {
         self.shutdown_tx.clone()
+    }
+
+    pub fn request_restart(&self) {
+        let _ = self.restart_tx.send(true);
     }
 
     pub fn host_live(&self) -> HostLive {

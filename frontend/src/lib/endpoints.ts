@@ -37,6 +37,8 @@ import type {
   Release,
   SettingsEnv,
   StateEvent,
+  UpdateInfo,
+  UpdateInstallResponse,
   UploadInfo,
 } from "./types";
 
@@ -129,6 +131,9 @@ export const createToken = (name: string, scopes: string[] = ["deploy"]) =>
 export const revokeToken = (id: string) => api.del<Record<string, never>>(`/api/tokens/${encodeURIComponent(id)}`);
 export const getAudit = (limit = 100) => api.get<AuditEntry[]>(`/api/audit?limit=${limit}`);
 export const getSettingsEnv = () => api.get<SettingsEnv>("/api/settings/env");
+export const getUpdateInfo = () => api.get<UpdateInfo>("/api/update");
+export const checkUpdate = () => api.post<UpdateInfo>("/api/update/check", {});
+export const installUpdate = () => api.post<UpdateInstallResponse>("/api/update/install", {});
 export const listFs = (path?: string) =>
   api.get<FsListing>(`/api/fs/list${path ? `?path=${encodeURIComponent(path)}` : ""}`);
 export const checkExecutable = (path: string) =>

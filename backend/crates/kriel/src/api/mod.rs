@@ -30,6 +30,7 @@ use crate::exec_check;
 use crate::models::*;
 use crate::state::AppState as ServerState;
 use crate::systemd_import;
+use crate::update;
 use crate::urlfetch;
 
 use apps::*;
@@ -309,6 +310,9 @@ pub fn build_router(state: Arc<ServerState>) -> Router {
         .route("/tokens/{id}", delete(delete_token))
         .route("/audit", get(list_audit))
         .route("/settings/env", get(get_settings_env))
+        .route("/update", get(get_update_info))
+        .route("/update/check", post(check_update))
+        .route("/update/install", post(install_update))
         .route("/fs/list", get(fs_list))
         .route("/fs/check-executable", post(fs_check))
         .route("/deploys/upload", post(upload_handler).layer(DefaultBodyLimit::disable()))
@@ -545,6 +549,27 @@ pub async fn list_audit(State(state): State<Arc<ServerState>>, Query(q): Query<L
 pub async fn get_settings_env(State(state): State<Arc<ServerState>>, auth: AuthCtx) -> Result<Json<SettingsEnv>, ApiError> {
     require_admin(&auth)?;
     Ok(Json(state.settings_env()))
+}
+
+#[utoipa::path(get, path = "/api/update", responses((status = 200, body = UpdateInfo)), security(("session" = [])))]
+pub async fn get_update_info(State(state): State<Arc<ServerState>>, auth: AuthCtx) -> Result<Json<UpdateInfo>, ApiError> {
+    require_admin(&auth)?;
+    Ok(Json(update::status(&state, false).await))
+}
+
+#[utoipa::path(post, path = "/api/update/check", responses((status = 200, body = UpdateInfo)), security(("session" = [])))]
+pub async fn check_update(State(state): State<Arc<ServerState>>, auth: AuthCtx) -> Result<Json<UpdateInfo>, ApiError> {
+    require_admin(&auth)?;
+    let info = update::status(&state, true).await;
+    state.audit(&auth.actor, "system.update_checked", &info.current_version, &format!("latest={} available={}", info.latest_version.as_deref().unwrap_or("unknown"), info.update_available));
+    Ok(Json(info))
+}
+
+#[utoipa::path(post, path = "/api/update/install", responses((status = 200, body = UpdateInstallResponse)), security(("session" = [])))]
+pub async fn install_update(State(state): State<Arc<ServerState>>, auth: AuthCtx) -> Result<Json<UpdateInstallResponse>, ApiError> {
+    require_admin(&auth)?;
+    let resp = update::install_latest(&state, &auth.actor).await?;
+    Ok(Json(resp))
 }
 
 // ===================== file browser =====================
@@ -1106,7 +1131,7 @@ impl Modify for SecurityAddon {
     info(title = "Kriel API", version = env!("CARGO_PKG_VERSION"), description = "REST API for Kriel, a lightweight self-hosted PaaS for plain processes. Mutating session-authenticated requests need the X-CSRF-Token header returned by login/setup/me. See docs/CONTRACT.md for SSE event formats."),
     paths(
         health, meta, auth_login, auth_setup, auth_logout, auth_me, auth_password,
-        list_tokens, create_token, delete_token, list_audit, get_settings_env,
+        list_tokens, create_token, delete_token, list_audit, get_settings_env, get_update_info, check_update, install_update,
         list_apps, create_app, get_app, update_app, delete_app, start_app, stop_app, restart_app, app_events,
         get_env, put_env, import_env, export_env,
         get_logs, stream_logs, download_logs, app_metrics, host_metrics,
@@ -1121,7 +1146,7 @@ impl Modify for SecurityAddon {
         AppState, ProxyMode, HealthType, RestartPolicy, DesiredState, SourceType,
         StateEvent, LogLine, MetricPoint, HostPoint, HostLive, DiskUsage, AppMetricsResponse, HostMetricsResponse,
         UploadInfo, ArchiveFile, ExecutableInfo, Deploy, DeployLogLine, Release, DeployFromUpload, DeployFromPath, FetchUrlRequest,
-        ApiToken, ApiTokenCreate, ApiTokenCreated, AuditEntry, SettingsEnv, EnvVarSetting,
+        ApiToken, ApiTokenCreate, ApiTokenCreated, AuditEntry, SettingsEnv, EnvVarSetting, UpdateInfo, UpdateInstallResponse,
         FsListing, FsEntry, FsCheckRequest, FsCheckResponse, SystemdProposed, SystemdScan, SystemdImportRequest, SystemdImportResponse, SystemdImportError,
     )),
     modifiers(&SecurityAddon)

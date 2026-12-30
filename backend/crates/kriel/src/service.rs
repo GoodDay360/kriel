@@ -101,7 +101,8 @@ mod imp {
                 let _ = stop_rx.recv().await;
                 tracing::info!("Windows service stop requested");
             })
-            .await;
+            .await
+            .map(|_| ());
             res
         });
         let _ = status_handle.set_service_status(status(ServiceState::Stopped));
