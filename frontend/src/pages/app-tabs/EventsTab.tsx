@@ -50,7 +50,7 @@ export function EventsTab(props: { app: AppDetail }): any {
             <ErrorBox message={errorMessage(eventsQuery.error)} onRetry={() => void eventsQuery.refetch()} />
           </Show>
           <Show when={eventsQuery.data && events().length === 0}>
-            <EmptyState icon="history" title="No state changes yet" description="Start, stop, crash, wake and deploy transitions will be recorded here." />
+            <EmptyState icon="history" title="No state changes yet" description="Start, stop, crash, wake and deploy transitions are recorded here." />
           </Show>
           <Show when={events().length > 0}>
             <div class="table-wrap">
@@ -119,7 +119,7 @@ export function EventsTab(props: { app: AppDetail }): any {
             <ErrorBox message={errorMessage(auditQuery.error)} onRetry={() => void auditQuery.refetch()} />
           </Show>
           <Show when={auditQuery.data && audit().length === 0}>
-            <EmptyState icon="shield" title="No audit entries for this app" description="Actions like deploying, changing settings or starting this app will show up here." />
+            <EmptyState icon="shield" title="No audit entries for this app" description="Deploying, changing settings and starting this app are recorded here." />
           </Show>
           <Show when={audit().length > 0}>
             <div class="table-wrap">

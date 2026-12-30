@@ -16,7 +16,7 @@ export function NewServicePage(): any {
           if (!open) navigate("/");
         }}
         title="New Service"
-        description="Choose the kind of service you want Kriel to host."
+        description="Pick a service type."
       >
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-1">
           <button
@@ -31,7 +31,7 @@ export function NewServicePage(): any {
             <span class="min-w-0">
               <span class="block font-semibold text-[14px]">App Service</span>
               <span class="block hint mt-1">
-                Host a binary, archive or an executable you already have. Kriel handles the proxy (HTTP, WebSocket, TCP or UDP), logs, metrics and restarts.
+                Host a binary, archive or existing executable. Kriel adds the HTTP, WebSocket, TCP or UDP proxy, logs, metrics and restarts.
               </span>
             </span>
           </button>
@@ -47,7 +47,7 @@ export function NewServicePage(): any {
             <span class="min-w-0">
               <span class="block font-semibold text-[14px]">Game Service</span>
               <span class="block hint mt-1">
-                Install a game server in one click. Kriel takes care of the runtime, Java, mods, console and files without containers.
+                Install a Minecraft Java server. Kriel sets up Java, Fabric, mods, the console and the file browser.
               </span>
             </span>
           </button>

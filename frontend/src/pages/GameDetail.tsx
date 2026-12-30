@@ -133,8 +133,8 @@ export function GameDetailPage(props: { id: string }): any {
     const ok = await confirmDialog({
       title: installing ? `Cancel install and delete ${game()!.name}?` : `Delete ${game()!.name}?`,
       description: installing
-        ? "The background install process will stop and the partial server folder and port will be cleaned up."
-        : "This removes the partially installed server folder and frees its port.",
+        ? "This stops the install and removes the partial server folder and port."
+        : "This removes the partial server folder and frees its port.",
       confirmLabel: installing ? "Cancel and delete" : "Delete server",
       danger: true,
     });
@@ -179,7 +179,7 @@ export function GameDetailPage(props: { id: string }): any {
     if (!game()) return;
     const ok = await confirmDialog({
       title: `Kill ${game()!.name}?`,
-      description: "Force-kills the server process immediately (SIGKILL). Unsaved world changes may be lost; use Stop first when possible.",
+      description: "Force-kills the server process (SIGKILL). Unsaved world changes may be lost; use Stop when possible.",
       confirmLabel: "Kill server",
       danger: true,
     });
@@ -314,7 +314,7 @@ export function GameDetailPage(props: { id: string }): any {
                       <Icon name="info" size={15} class="mt-0.5 shrink-0" />
                       <div class="hint">
                         Kriel is setting up Java, Fabric {detail().mc_version} and the server files in{" "}
-                        <span class="mono break-all">{detail().server_dir}</span>. This usually takes a minute or two. You can leave this page open; it refreshes on its own.
+                        <span class="mono break-all">{detail().server_dir}</span>. This page refreshes on its own.
                       </div>
                     </div>
                   </Show>

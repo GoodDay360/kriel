@@ -250,7 +250,7 @@ export function SettingsTab(props: { app: AppDetail; qc: QueryClient }): any {
                 label="Website (optional)"
                 for="s-website"
                 error={err("website")}
-                hint="Optional. Public site for this app, shown as a clickable link on the Overview (for example example.com or https://example.com)."
+                hint="Shown as a link on the Overview tab. Example: example.com or https://example.com."
               >
                 <input
                   id="s-website"
@@ -264,7 +264,7 @@ export function SettingsTab(props: { app: AppDetail; qc: QueryClient }): any {
                   onInput={(e) => set("website", e.currentTarget.value)}
                 />
               </Field>
-              <Field label="Proxy mode" for="s-proxy" hint="HTTP adds routing, headers and HTTP health checks (WebSocket upgrades work here too). ws is explicit WebSocket/HTTP, TCP forwards raw streams and UDP relays UDP packets.">
+              <Field label="Proxy mode" for="s-proxy" hint="HTTP adds routing, headers and HTTP health checks, and handles WebSocket upgrades. ws is WebSocket/HTTP only. tcp forwards raw streams. udp relays UDP packets.">
                 <select id="s-proxy" class="select" value={form().proxy_mode} onChange={(e) => set("proxy_mode", e.currentTarget.value as ProxyMode)}>
                   <option value="http">http (HTTP + WebSocket)</option>
                   <option value="ws">ws (WebSocket / HTTP upgrade)</option>
@@ -452,7 +452,7 @@ export function SettingsTab(props: { app: AppDetail; qc: QueryClient }): any {
                     onInput={(e) => set("working_dir", e.currentTarget.value)}
                   />
                 </Field>
-                <Field label="Data directory" for="s-datadir" error={err("data_dir")} hint="Changing this does not move existing files; it only changes the folder used from now on.">
+                <Field label="Data directory" for="s-datadir" error={err("data_dir")} hint="This does not move existing files. It changes the folder used from now on.">
                   <input
                     id="s-datadir"
                     class="input mono-input"

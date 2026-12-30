@@ -79,7 +79,7 @@ export function GameModsTab(props: { game: GameServerDetail }): any {
       const updated = await getGameMods(props.game.id, true);
       qc.setQueryData(["game-mods", props.game.id], updated);
       const n = updated.filter((m) => m.update_available).length;
-      if (n > 0) toast.info(`${n} mod update${n === 1 ? "" : "s"} available`, "Click Update all or update a mod individually.");
+      if (n > 0) toast.info(`${n} mod update${n === 1 ? "" : "s"} available`, "Use Update all or update a mod.");
       else toast.info("All installed mods are up to date");
     } catch (err) {
       toastError(err, "Could not check mod updates");
@@ -259,7 +259,7 @@ export function GameModsTab(props: { game: GameServerDetail }): any {
             <ErrorBox message={errorMessage(modsQuery.error)} onRetry={() => void modsQuery.refetch()} />
           </Show>
           <Show when={modsQuery.data && mods().length === 0}>
-            <div class="hint py-4 text-center">No mods installed yet. Search Modrinth below and install server-side mods in one click.</div>
+            <div class="hint py-4 text-center">No mods installed yet. Search Modrinth below to install mods.</div>
           </Show>
           <For each={mods()}>
             {(m) => (
@@ -302,7 +302,7 @@ export function GameModsTab(props: { game: GameServerDetail }): any {
             )}
           </For>
           <div class="hint text-[11.5px]">
-            Mod changes replace files in <code class="mono">mods/</code>. Restart the server to load them. Kriel also checks enabled mods every 30 minutes while the server is installed.
+            Changes replace files in <code class="mono">mods/</code>. Restart the server to load them. Kriel checks enabled mods for updates every 30 minutes while the server is installed.
           </div>
         </div>
       </Card>
@@ -328,7 +328,7 @@ export function GameModsTab(props: { game: GameServerDetail }): any {
             />
           </div>
           <div class="hint text-[11.5px]">
-            Results only include mods that work on the server (required or optional server-side). Turn on “Show all” to include client-only mods. Filtered to Fabric and Minecraft {props.game.mc_version}.
+            Results include server-side mods. Turn on “Show all” to include client-only mods. Filtered to Fabric and Minecraft {props.game.mc_version}.
           </div>
 
           <Show when={searchQuery.isPending}>

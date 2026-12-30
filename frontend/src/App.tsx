@@ -47,7 +47,7 @@ function NotFoundPage(): any {
           404
         </div>
         <h1 class="text-[20px] font-bold">Page not found</h1>
-        <p class="hint max-w-sm">That route does not exist. It may have been moved, or the app is gone.</p>
+        <p class="hint max-w-sm">That page does not exist.</p>
         <Link href="/" class="btn btn-primary mt-2">
           Back to overview
         </Link>
@@ -162,7 +162,7 @@ function App(): any {
             fallback={(err, reset) => (
               <div class="page">
                 <ErrorBox
-                  title="Something broke while rendering this page"
+                  title="This page failed to render"
                   message={err instanceof Error ? err.message : String(err)}
                   onRetry={reset}
                 />

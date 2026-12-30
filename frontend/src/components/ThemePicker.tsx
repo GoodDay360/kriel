@@ -76,7 +76,7 @@ export function ThemePicker(): JSX.Element {
         <FlavorPicker />
       </div>
       <div>
-        <div class="section-label mb-2">Accent — {ACCENT_LABELS[themeState().accent]}</div>
+        <div class="section-label mb-2">Accent: {ACCENT_LABELS[themeState().accent]}</div>
         <AccentSwatches />
       </div>
     </div>
@@ -92,7 +92,7 @@ export function CompactThemePicker(): JSX.Element {
         <FlavorPicker compact />
       </div>
       <div>
-        <div class="section-label mb-2">Accent — {ACCENT_LABELS[themeState().accent]}</div>
+        <div class="section-label mb-2">Accent: {ACCENT_LABELS[themeState().accent]}</div>
         <AccentSwatches compact />
       </div>
     </div>

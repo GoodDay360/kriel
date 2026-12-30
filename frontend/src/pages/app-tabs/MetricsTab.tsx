@@ -216,7 +216,7 @@ export function MetricsTab(props: { app: AppDetail }): any {
                 <EmptyState
                   icon="chart"
                   title="No metrics in this range"
-                  description="Kriel records metrics while apps are running and the proxy is handling traffic. Try another range or wait for the next collection tick."
+                  description="Try another time range or wait for the next sample."
                 />
               </Card>
             }

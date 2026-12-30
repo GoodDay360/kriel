@@ -240,7 +240,7 @@ export function EnvEditor(props: { app: AppDetail }): any {
           <div class="flex flex-col gap-1">
             <span>
               A <code class="mono">.env</code> file in the data folder (<code class="mono break-all">{props.app.data_dir}/.env</code>) is loaded on every start.
-              Dashboard values override it. Secret values are stored encrypted and shown masked.
+              Dashboard values override it. Secrets are stored encrypted and shown masked.
             </span>
             <span>
               <Badge tone={props.app.env_file_present ? "green" : "default"}>{props.app.env_file_present ? ".env file present" : "no .env file in data folder"}</Badge>
@@ -364,13 +364,13 @@ export function EnvEditor(props: { app: AppDetail }): any {
                               </Show>
                             </div>
                             <Show when={row().masked && !row().revealed}>
-                              <div class="hint text-[11px] mt-0.5">Masked secret — click the eye to reveal/edit, or leave as-is to keep the stored value.</div>
+                              <div class="hint text-[11px] mt-0.5">Masked secret. Click the eye to reveal or edit, or leave it to keep the stored value.</div>
                             </Show>
                             <Show when={row().is_secret && !row().masked && row().revealed}>
-                              <div class="hint text-[11px] mt-0.5">Secret visible — click the eye to hide; saving stores it encrypted again.</div>
+                              <div class="hint text-[11px] mt-0.5">Secret visible. Click the eye to hide it. Saving stores it encrypted.</div>
                             </Show>
                             <Show when={row().is_secret && !row().masked && !row().revealed}>
-                              <div class="hint text-[11px] mt-0.5">Secret hidden — click the eye to show it.</div>
+                              <div class="hint text-[11px] mt-0.5">Secret hidden. Click the eye to show it.</div>
                             </Show>
                           </td>
                           <td>
@@ -405,7 +405,7 @@ export function EnvEditor(props: { app: AppDetail }): any {
 
             <Show when={dataFileRows().length > 0}>
               <div>
-                <div class="section-label mb-1.5">From data folder .env (read-only here — edit the file directly)</div>
+                <div class="section-label mb-1.5">From data folder .env (read-only, edit the file directly)</div>
                 <div class="flex flex-col gap-1.5">
                   <For each={dataFileRows()}>
                     {(row) => (

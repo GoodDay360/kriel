@@ -415,7 +415,7 @@ export function NewAppPage(): any {
 
   const sourceSummary = (): string => {
     const mode = sourceMode();
-    if (mode === "none") return "No source yet — create an empty app and deploy later.";
+    if (mode === "none") return "No source yet. Create an empty app and deploy later.";
     if (mode === "path") return `Existing path: ${selectedPath() ?? "—"}`;
     const info = uploadInfo();
     if (!info) return "Upload pending";
@@ -508,7 +508,7 @@ export function NewAppPage(): any {
   };
 
   const modeOptions: { id: SourceMode; icon: IconName; title: string; desc: string }[] = [
-    { id: "executable", icon: "file", title: "Single executable", desc: "Upload one binary (e.g. a Go or Rust server)." },
+    { id: "executable", icon: "file", title: "Single executable", desc: "Upload one binary, such as a Go or Rust server." },
     { id: "archive", icon: "folder", title: "Archive upload", desc: "Upload a .zip or .tar.* bundle and pick the entrypoint." },
     { id: "path", icon: "search", title: "Existing path", desc: "Use an executable already on the server." },
     { id: "none", icon: "clock", title: "Create empty app", desc: "Skip the source and deploy later." },
@@ -525,7 +525,7 @@ export function NewAppPage(): any {
           </Link>
         }
         title="New App Service"
-        subtitle="Host a binary, archive or existing executable behind Kriel's HTTP, WebSocket, TCP or UDP proxy with health checks, logs and metrics."
+        subtitle="Host an executable or archive behind Kriel's proxy, with health checks, logs and metrics."
       />
 
       <Steps step={step()} />
@@ -760,7 +760,7 @@ export function NewAppPage(): any {
                       </Button>
                     </div>
                     <div class="hint text-[11.5px]">
-                      Kriel downloads the file server-side (http:// or https://) and checks it like an uploaded executable. Max{" "}
+                      Kriel downloads over http:// or https:// and checks the file like an upload. Max{" "}
                       {formatBytes(meta()?.defaults.max_upload_size ?? 0)}.
                     </div>
                   </div>
@@ -793,7 +793,7 @@ export function NewAppPage(): any {
 
             <Show when={sourceMode() === "path"}>
               <div class="flex flex-col gap-2.5">
-                <p class="hint">Browse allowed roots and pick an executable. Kriel records the path as release v1; the file stays in place.</p>
+                <p class="hint">Pick an executable from the allowed roots. Kriel records the path as release v1 and leaves the file in place.</p>
                 <PathBrowser selected={selectedPath()} onSelect={(p) => void selectPath(p)} mode="file" />
                 <Show when={selectedPath()}>
                   <div class="callout">
@@ -827,7 +827,7 @@ export function NewAppPage(): any {
             <Show when={sourceMode() === "none"}>
               <div class="callout callout-info">
                 <Icon name="info" size={15} class="mt-0.5 shrink-0" />
-                <span>This creates the app without a release. You can deploy a file, archive or path later from the app's Deploys tab.</span>
+                <span>This creates the app without a release. Deploy a file, archive or path later from the app's Deploys tab.</span>
               </div>
             </Show>
 
@@ -883,7 +883,7 @@ export function NewAppPage(): any {
                   }}
                 />
               </Field>
-              <Field label="Proxy mode" for="w-proxy" hint="HTTP handles web traffic (including WebSocket upgrades), ws is an explicit WebSocket/HTTP mode, tcp forwards raw TCP streams, udp relays UDP packets.">
+              <Field label="Proxy mode" for="w-proxy" hint="HTTP adds routing, headers and HTTP health checks, and handles WebSocket upgrades. ws is WebSocket/HTTP only. tcp forwards raw streams. udp relays UDP packets.">
                 <select
                   id="w-proxy"
                   class="select"
@@ -950,7 +950,7 @@ export function NewAppPage(): any {
               <Field
                 label="Arguments (optional)"
                 for="w-args"
-                hint="Extra command-line arguments for the executable. Whitespace splits arguments; quotes keep spaces. Placeholders: {port} (internal port), {host} (127.0.0.1), {data_dir}. Leave empty for none."
+                hint="Extra command-line arguments for the executable. Whitespace splits arguments; quotes keep spaces. Placeholders: {port} (internal port), {host} (127.0.0.1), {data_dir}."
               >
                 <input
                   id="w-args"
@@ -1136,14 +1136,14 @@ export function NewAppPage(): any {
                     </div>
                   </Show>
                   <div class="hint text-[11.5px]">
-                    Values land in the rows below so you can review or edit them before creating the app. Mark sensitive values as Secret;{" "}
-                    <code class="mono">PORT</code>, <code class="mono">HOST</code> and <code class="mono">KRIEL_APP_DATA_DIR</code> are always injected by Kriel.
+                    Values are added to the rows below. Mark sensitive values as Secret. Kriel always injects{" "}
+                    <code class="mono">PORT</code>, <code class="mono">HOST</code> and <code class="mono">KRIEL_APP_DATA_DIR</code>.
                   </div>
                 </div>
               </Show>
               <Show when={envRows().length === 0}>
                 <div class="hint">
-                  No environment variables. Add a row, import a .env file, or add them later in Settings (upload, paste or edit directly).
+                  No environment variables. Add a row, import a .env file, or edit them later in the app Settings.
                 </div>
               </Show>
               <Index each={envRows()}>

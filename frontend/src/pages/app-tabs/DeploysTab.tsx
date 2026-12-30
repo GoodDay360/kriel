@@ -95,7 +95,7 @@ function DeployLogView(props: { deploy: Deploy | undefined; loading?: boolean })
           <Show when={deploy().status === "running"}>
             <div class="flex items-center gap-2 text-[12px] hint">
               <span class="spinner" style={{ width: "12px", height: "12px" }} />
-              Deploying and verifying health — refreshing every second…
+              Deploying and checking health. Refreshing every second…
             </div>
           </Show>
           <div ref={logEl} class="log-view" style={{ "max-height": "260px", "min-height": "64px" }} tabindex="0" role="log" aria-label="Deploy log">
@@ -243,7 +243,7 @@ export function DeploysTab(props: { app: AppDetail }): any {
     void qc.invalidateQueries({ queryKey: ["app", appId] });
     void qc.invalidateQueries({ queryKey: ["apps"] });
     if (d.status === "succeeded") {
-      toast.success(`Deploy succeeded${d.release_version != null ? ` — v${d.release_version}` : ""}`, d.action === "rollback" ? "Rollback complete." : undefined);
+      toast.success("Deploy succeeded", d.action === "rollback" ? "Rollback complete." : d.release_version != null ? `v${d.release_version}` : undefined);
     } else {
       toast.error("Deploy failed", d.error ?? "Check the deploy log for details.");
     }
@@ -464,7 +464,7 @@ export function DeploysTab(props: { app: AppDetail }): any {
   const askRollback = async (release: Release) => {
     const ok = await confirmDialog({
       title: `Roll back to v${release.version}?`,
-      description: `Kriel will start release v${release.version} on a temporary port, switch traffic once it is healthy, and stop the current release. The current release stays in history so you can roll forward again.`,
+      description: `Kriel starts release v${release.version} on a temporary port, switches traffic once it is healthy, and stops the current release. The current release stays in history and can be restored later.`,
       confirmLabel: "Start rollback",
       danger: true,
     });
@@ -610,7 +610,7 @@ export function DeploysTab(props: { app: AppDetail }): any {
                     </Button>
                   </div>
                   <div class="hint text-[11.5px]">
-                    Kriel downloads the file server-side (http:// or https://) and checks it like an uploaded executable. Max{" "}
+                    Kriel downloads over http:// or https:// and checks the file like an upload. Max{" "}
                     {formatBytes(meta()?.defaults.max_upload_size ?? 0)}.
                   </div>
                 </div>
@@ -738,7 +738,7 @@ export function DeploysTab(props: { app: AppDetail }): any {
                             fallback={
                               <div class="callout callout-warn">
                                 <Icon name="alert" size={15} class="mt-0.5 shrink-0" />
-                                <span>No executables were found in this archive. Kriel needs one entrypoint executable.</span>
+                                <span>No executables found in this archive. Kriel needs one entrypoint.</span>
                               </div>
                             }
                           >
@@ -773,7 +773,7 @@ export function DeploysTab(props: { app: AppDetail }): any {
                                         </span>
                                       </Show>
                                       <Show when={info().suggested_entrypoint === exe.path}>
-                                        <span class="hint block mt-0.5">Suggested by Kriel</span>
+                                        <span class="hint block mt-0.5">Suggested entrypoint</span>
                                       </Show>
                                     </span>
                                   </label>
@@ -817,7 +817,7 @@ export function DeploysTab(props: { app: AppDetail }): any {
                         <input
                           id="deploy-note"
                           class="input"
-                          placeholder="e.g. Release 1.2.3 — fix login redirect"
+                          placeholder="e.g. Release 1.2.3: fix login redirect"
                           value={uploadNote()}
                           onInput={(e) => setUploadNote(e.currentTarget.value)}
                         />
@@ -841,7 +841,7 @@ export function DeploysTab(props: { app: AppDetail }): any {
           <Show when={mode() === "path"}>
             <div class="flex flex-col gap-3">
               <p class="hint">
-                Deploy an executable that already exists on the server. Kriel copies it into release storage; the path browser only shows allowed roots.
+                Deploy an executable that already exists on the server. Kriel runs it in place and records the path as a release. The path browser only shows allowed roots.
               </p>
               <PathBrowser selected={selectedPath()} onSelect={(p) => void selectPath(p)} mode="file" />
               <Show when={selectedPath()}>

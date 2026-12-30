@@ -148,7 +148,7 @@ export function GameFilesTab(props: { gameId: string }): any {
   const removeEntry = async (path: string, isDir: boolean, name: string) => {
     const ok = await confirmDialog({
       title: `Delete ${isDir ? "folder" : "file"} ${name}?`,
-      description: isDir ? "The folder and everything inside it will be permanently deleted." : "The file will be permanently deleted.",
+      description: isDir ? "The folder and its contents will be permanently deleted." : "The file will be permanently deleted.",
       confirmLabel: "Delete",
       danger: true,
     });
@@ -376,7 +376,7 @@ export function GameFilesTab(props: { gameId: string }): any {
           if (!open) setEditPath(null);
         }}
         title={`Edit ${editPath() ?? ""}`}
-        description="Changes are saved straight into the server folder."
+        description="Changes are saved to the server folder."
         size="lg"
         footer={
           <>

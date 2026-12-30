@@ -80,7 +80,7 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
         motd: motd().trim() || undefined,
       });
       void qc.invalidateQueries({ queryKey: ["games"] });
-      toast.success(`Installing Minecraft ${created.mc_version}`, "Kriel is setting up Java, Fabric and the server files. Progress shows on the server page.");
+      toast.success(`Installing Minecraft ${created.mc_version}`, "Setting up Java, Fabric and the server files. Progress shows on the server page.");
       navigate(`/games/${encodeURIComponent(created.id)}`);
     } catch (err) {
       setError(errorMessage(err));
@@ -107,7 +107,7 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
           </Link>
         }
         title={`Install ${props.loader === "fabric" || !props.loader ? "Minecraft Fabric" : "Minecraft"}`}
-        subtitle="Pick a Minecraft version. Kriel installs the matching Java, Fabric and server files, then starts the server."
+        subtitle="Pick a Minecraft version. Kriel installs Java, Fabric and the server files, then starts the server."
       />
 
       <Show when={metaQ.isError || versionsQ.isError}>
@@ -257,7 +257,7 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
                 </Show>
               </div>
             </Field>
-            <Field label="Memory (MB)" for="g-memory" required error={touched() ? errors().memory ?? null : null} hint="JVM max heap (-Xmx). 2048 MB is fine for a few friends.">
+            <Field label="Memory (MB)" for="g-memory" required error={touched() ? errors().memory ?? null : null} hint="JVM max heap (-Xmx).">
               <input
                 id="g-memory"
                 class="input mono-input"
@@ -303,7 +303,7 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
               <div class="hint">
                 Java runtime: <strong>{metaQ.data?.java_provider ?? "BellSoft Liberica JRE"}</strong>
                 {selectedVersion() ? ` · Java ${selectedVersion()!.java_major}` : ""} ({metaQ.data?.platform ?? "?"}/{metaQ.data?.arch ?? "?"}).
-                Kriel reuses system or cached Java when the version matches, and sets up Fabric for you. No Docker needed.
+                Kriel uses system or cached Java when the version matches, and installs Fabric.
               </div>
             </div>
           </div>

@@ -21,7 +21,7 @@ export function GameNewPage(): any {
           </Link>
         }
         title="Game Service"
-        subtitle="Pick a game. Kriel handles the runtime, Java, mods and files, and runs everything as a normal process instead of a container."
+        subtitle="Pick a game. Kriel sets up Java, Fabric, mods and the server files."
       />
       <Show when={metaQuery.isPending}>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">

@@ -110,7 +110,7 @@ export function GameConsoleTab(props: { game: GameServerDetail; reload: () => vo
             </Button>
           </form>
           <div class="hint text-[11.5px]">
-            Commands run in the live server stdin. <code class="mono">stop</code> gracefully stops the server. You can also use the Start, Stop and Restart buttons above.
+            Commands go to the server console. <code class="mono">stop</code> shuts the server down cleanly.
           </div>
         </div>
       </Card>

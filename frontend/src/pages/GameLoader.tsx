@@ -20,7 +20,7 @@ const LOADERS: LoaderOption[] = [
     letter: "F",
     badges: ["Mod loader", "Recommended"],
     description:
-      "Lightweight mod loader. Runs on any Minecraft version Fabric supports, installs mods from Modrinth, and Kriel sets up Java and Fabric for you.",
+      "Fabric mod loader. Kriel installs the matching Java and Fabric, and mods install from Modrinth.",
   },
 ];
 
@@ -111,7 +111,7 @@ export function GameLoaderPage(props: { game: string }): any {
           </div>
         </Show>
         <div class="hint text-[11.5px] mt-4">
-          Paper, Forge, NeoForge and Quilt will come later. Fabric is the only option for now.
+          Fabric is the only option right now. Paper, Forge, NeoForge and Quilt are not available.
         </div>
       </Modal>
     </div>

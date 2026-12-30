@@ -229,7 +229,7 @@ function AppCard(props: { app: AppSummary }): any {
     e.stopPropagation();
     const ok = await confirmDialog({
       title: `Stop ${app().name}?`,
-      description: `Port ${app().public_port} will stop responding. The app can be started again at any time.`,
+      description: `Traffic to port ${app().public_port} will fail until the app is started again.`,
       confirmLabel: "Stop app",
       danger: true,
     });
@@ -517,7 +517,7 @@ export function OverviewPage(): any {
     <div class="page">
       <PageHeader
         title="Overview"
-        subtitle="Live host stats, plus the apps and game servers Kriel is running."
+        subtitle="Live host stats and the apps and game servers Kriel runs."
         actions={
           <div class="flex items-center gap-2">
             <span class="badge" title={streamConnected() ? "Receiving live updates" : "Reconnecting to live stream"}>
@@ -561,7 +561,7 @@ export function OverviewPage(): any {
             <EmptyState
               icon="layers"
               title="No game servers yet"
-              description="Pick a game and Kriel sets up the runtime, Java and mods, then gives you the console and file browser. Servers run as plain processes, no Docker."
+              description="Install a Minecraft Java server. Kriel sets up Java, Fabric and the server files, and adds a console and file browser."
               action={
                 <Link href="/games/new" class="btn btn-primary">
                   <Icon name="plus" size={15} />
@@ -602,7 +602,7 @@ export function OverviewPage(): any {
             <EmptyState
               icon="rocket"
               title="No app services yet"
-              description="Host a binary or archive, fetch an executable from a URL, or point Kriel at an existing executable. Each app gets a managed port, proxy (HTTP/WebSocket/TCP/UDP), logs, metrics and auto-restart."
+              description="Host a binary, archive or existing executable. Each app gets a managed port, a proxy (HTTP, WebSocket, TCP or UDP), logs, metrics and auto-restart."
               action={
                 <div class="flex flex-wrap justify-center gap-2">
                   <Link href="/services/new" class="btn btn-primary">

@@ -233,7 +233,7 @@ export function OverviewTab(props: { app: AppDetail; onGoTab: (tab: AppTab) => v
               <ErrorBox message="Could not load deploys" onRetry={() => void deploysQuery.refetch()} />
             </Show>
             <Show when={deploysQuery.data && !latestDeploy()}>
-              <div class="hint">No deploys yet. Deploy a release to start serving this app.</div>
+              <div class="hint">No deploys yet. Deploy a release to start the app.</div>
             </Show>
             <Show when={latestDeploy()}>
               {(d) => (
@@ -245,7 +245,7 @@ export function OverviewTab(props: { app: AppDetail; onGoTab: (tab: AppTab) => v
                   <div class="text-[13px]">
                     {d().action === "rollback" ? "Rollback" : "Deploy"}
                     <Show when={d().release_version != null}> to v{d().release_version}</Show>
-                    <Show when={d().note}> — {d().note}</Show>
+                    <Show when={d().note}> ({d().note})</Show>
                   </div>
                   <Show when={d().error}>
                     <div class="text-[12px]" style={{ color: "var(--ctp-red)" }}>

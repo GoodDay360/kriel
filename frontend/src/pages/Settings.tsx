@@ -40,7 +40,7 @@ function AccountCard(): any {
       setNext("");
       setConfirm("");
       setError(null);
-      toast.success("Password changed", "Use the new password next time you sign in.");
+      toast.success("Password changed", "Sign in with the new password next time.");
     },
     onError: (err) => {
       setError(errorMessage(err));
@@ -145,7 +145,7 @@ function TokensCard(): any {
       setCreated(res);
       setName("");
       setFormError(null);
-      toast.success("API token created", "Copy it now — it is shown only once.");
+      toast.success("API token created", "Copy it now. It is shown only once.");
       void qc.invalidateQueries({ queryKey: ["tokens"] });
     },
     onError: (err) => {
@@ -166,7 +166,7 @@ function TokensCard(): any {
   const create = (e: Event) => {
     e.preventDefault();
     if (!name().trim()) {
-      setFormError("Give the token a name so you can recognise it later.");
+      setFormError("Enter a name for the token.");
       return;
     }
     createMut.mutate();
@@ -206,7 +206,7 @@ function TokensCard(): any {
             <div class="callout callout-success flex-col gap-2">
               <div class="flex items-center gap-2 font-semibold">
                 <Icon name="check" size={15} />
-                Token “{c().record.name}” created — copy it now
+                Token “{c().record.name}” created. Copy it now.
               </div>
               <div class="flex items-start gap-1.5">
                 <code class="mono text-[12px] flex-1 break-all rounded px-2 py-1.5" style={{ background: "var(--bg-crust)" }}>
@@ -214,7 +214,7 @@ function TokensCard(): any {
                 </code>
                 <CopyButton value={c().token} label="Copy" />
               </div>
-              <div class="hint">This secret is shown only once. Store it in your CI secret store.</div>
+              <div class="hint">This secret is shown only once.</div>
               <div>
                 <Button size="sm" variant="ghost" onClick={() => setCreated(null)}>
                   Dismiss
@@ -344,7 +344,7 @@ function BackendConfigCard(): any {
           Backend configuration
         </div>
         <Badge tone="yellow" title="Kriel never writes backend/.env from the dashboard">
-          read-only — change in backend/.env and restart Kriel
+          read-only: change in backend/.env and restart Kriel
         </Badge>
       </CardHeader>
       <div class="p-4 flex flex-col gap-3.5">
