@@ -43,10 +43,22 @@ pub async fn run_server(config: Config, shutdown: impl Future<Output = ()> + Sen
     state.manager.startup().await?;
     // Any game install that was in progress when Kriel stopped cannot resume on its own.
     if let Ok(games) = state.db.list_games() {
-        for g in games {
+        for mut g in games {
             if g.install_state == "installing" || g.install_state == "pending" {
                 let _ = state.db.game_append_log(&g.app_id, "Installation was interrupted because Kriel restarted. Delete this server and create it again.");
                 let _ = state.db.game_set_install(&g.app_id, "failed", Some("installation interrupted by a Kriel restart"), None, None, None);
+            }
+            // Repair a renamed server whose folder moved but server_dir was not saved by older builds.
+            if !std::path::Path::new(&g.server_dir).is_dir() {
+                if let Ok(Some(app)) = state.db.get_app(&g.app_id) {
+                    let candidate = std::path::PathBuf::from(&app.data_dir);
+                    let matches_name = candidate.file_name().and_then(|n| n.to_str()) == Some(app.name.as_str());
+                    if candidate.is_dir() && matches_name && candidate.display().to_string() != g.server_dir {
+                        tracing::warn!("repairing server folder path for '{}': {} -> {}", app.name, g.server_dir, candidate.display());
+                        g.server_dir = candidate.display().to_string();
+                        let _ = state.db.update_game(&g);
+                    }
+                }
             }
         }
     }
