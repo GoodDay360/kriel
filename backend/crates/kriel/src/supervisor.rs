@@ -586,6 +586,7 @@ impl AppManager {
         }
         env.insert("HOST".into(), "127.0.0.1".into());
         env.insert("KRIEL_APP_DATA_DIR".into(), app.data_dir.clone());
+        env.insert("KRIEL_APP_ID".into(), app.id.clone());
 
         // Executable + working directory
         let override_cmd = app.command.as_deref().map(str::trim).filter(|s| !s.is_empty());
@@ -803,7 +804,7 @@ impl AppManager {
     /// Minecraft prints `Done (0.266s)! For help, type "help"` once the server is accepting players.
     fn game_log_reports_ready(rt: &Arc<AppRuntime>, since_ms: i64) -> bool {
         rt.logs
-            .tail(Some("stdout"), Some("Done ("), 50, None)
+            .tail(None, Some("Done ("), 50, None)
             .iter()
             .any(|l| l.ts >= since_ms && l.line.contains("For help, type"))
     }
@@ -917,6 +918,11 @@ impl AppManager {
                 let _ = Self::wait_ctl_exit(&ctl, 5).await;
             }
         }
+        if let Ok(state) = self.state() {
+            if let Ok(Some(app)) = state.db.get_app(&rt.app_id) {
+                platform::terminate_tagged_processes(&app.id, &app.data_dir, Duration::ZERO);
+            }
+        }
         platform::cleanup_after_exit(&ctl.platform);
     }
 
@@ -933,13 +939,39 @@ impl AppManager {
             inner.restart_window.clear();
             inner.restart_epoch = inner.restart_epoch.wrapping_add(1);
         }
+        let is_easy_horizon = state
+            .db
+            .get_game(app_id)
+            .ok()
+            .flatten()
+            .map(|g| g.loader == crate::game::LOADER_EASY_HORIZON)
+            .unwrap_or(false);
         if let Some(ctl) = self.take_current_process(&rt) {
             ctl.intentional.store(true, Ordering::SeqCst);
             tracing::warn!("[{}] force killing pid {} (killed by user)", app.name, ctl.pid);
-            platform::signal_force(ctl.pid, &ctl.platform);
-            let _ = Self::wait_ctl_exit(&ctl, 5).await;
+            let mut stopped_via_protocol = false;
+            if is_easy_horizon {
+                // Easy Horizon's supervisor understands this console line and kills its engine
+                // (which lives in its own process group) before exiting.
+                {
+                    let mut guard = ctl.stdin.lock().await;
+                    if let Some(stdin) = guard.as_mut() {
+                        let _ = tokio::time::timeout(Duration::from_secs(2), async {
+                            let _ = stdin.write_all(b"horizon:force-stop\n").await;
+                            let _ = stdin.flush().await;
+                        })
+                        .await;
+                    }
+                }
+                stopped_via_protocol = Self::wait_ctl_exit(&ctl, 3).await;
+            }
+            if !stopped_via_protocol {
+                platform::signal_force(ctl.pid, &ctl.platform);
+                let _ = Self::wait_ctl_exit(&ctl, 5).await;
+            }
             platform::cleanup_after_exit(&ctl.platform);
         }
+        platform::terminate_tagged_processes(&app.id, &app.data_dir, Duration::ZERO);
         // A stop/start may have moved the ProcessCtl out of the runtime while waiting on it.
         if app.kind == "game" {
             let pf = game_pid_file(&state, app_id);
@@ -1031,6 +1063,9 @@ impl AppManager {
         if state.db.get_app(&app.id).ok().flatten().map(|a| a.desired_state) != Some(DesiredState::Running) {
             return Err("start cancelled: app was stopped or killed".into());
         }
+        // Detached leftovers (for example a server engine that moved into its own process group)
+        // would keep the port busy; clear them before launching a fresh process.
+        platform::terminate_tagged_processes(&app.id, &app.data_dir, Duration::from_millis(300));
         let reason = match trigger {
             StartTrigger::Wake => "cold start: request waiting",
             StartTrigger::Manual => "start requested",
@@ -1312,11 +1347,29 @@ impl AppManager {
         inner.restart_epoch = inner.restart_epoch.wrapping_add(1);
     }
 
-    /// Manual start (POST /apps/{id}/start): sets desired_state=running, resets crash state and waits for readiness.
+    /// Manual start (POST /apps/{id}/start): sets desired_state=running and waits for readiness.
+    /// The wait runs in a background task so a disconnected HTTP client cannot leave the runtime
+    /// stuck in `starting` while the process continues to come up.
     pub async fn start_app(self: &Arc<Self>, app_id: &str) -> Result<(), ApiError> {
         let state = self.state()?;
-        let rt = self.get_runtime(app_id).ok_or_else(|| ApiError::not_found("app not found"))?;
+        self.get_runtime(app_id).ok_or_else(|| ApiError::not_found("app not found"))?;
+        state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("app not found"))?;
         state.db.set_desired_state(app_id, DesiredState::Running)?;
+        let mgr = Arc::clone(self);
+        let id = app_id.to_string();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let _ = tx.send(mgr.start_app_task(&id).await);
+        });
+        match rx.await {
+            Ok(res) => res,
+            Err(_) => Err(ApiError::internal("start task ended unexpectedly")),
+        }
+    }
+
+    async fn start_app_task(self: &Arc<Self>, app_id: &str) -> Result<(), ApiError> {
+        let state = self.state()?;
+        let rt = self.get_runtime(app_id).ok_or_else(|| ApiError::not_found("app not found"))?;
         let _op = rt.op_lock.lock().await;
         let app = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("app not found"))?;
         Self::clear_crash_state(&rt);
@@ -1358,11 +1411,27 @@ impl AppManager {
         Ok(())
     }
 
-    /// Manual restart: graceful stop then start, waiting for readiness.
+    /// Manual restart: graceful stop then start, waiting for readiness in a background task.
     pub async fn restart_app(self: &Arc<Self>, app_id: &str) -> Result<(), ApiError> {
         let state = self.state()?;
-        let rt = self.get_runtime(app_id).ok_or_else(|| ApiError::not_found("app not found"))?;
+        self.get_runtime(app_id).ok_or_else(|| ApiError::not_found("app not found"))?;
+        state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("app not found"))?;
         state.db.set_desired_state(app_id, DesiredState::Running)?;
+        let mgr = Arc::clone(self);
+        let id = app_id.to_string();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let _ = tx.send(mgr.restart_app_task(&id).await);
+        });
+        match rx.await {
+            Ok(res) => res,
+            Err(_) => Err(ApiError::internal("restart task ended unexpectedly")),
+        }
+    }
+
+    async fn restart_app_task(self: &Arc<Self>, app_id: &str) -> Result<(), ApiError> {
+        let state = self.state()?;
+        let rt = self.get_runtime(app_id).ok_or_else(|| ApiError::not_found("app not found"))?;
         let _op = rt.op_lock.lock().await;
         let app = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("app not found"))?;
         Self::clear_crash_state(&rt);

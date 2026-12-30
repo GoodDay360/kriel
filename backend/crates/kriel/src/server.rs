@@ -2,6 +2,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use crate::config::Config;
+use crate::platform;
 use crate::state::AppState;
 
 /// How long the dashboard listener may take to finish in-flight HTTP responses after SSE
@@ -40,6 +41,13 @@ pub fn init_tracing_file(config: &Config) -> Result<(), String> {
 /// `/api/stream` or `/api/apps/{id}/logs/stream` connections therefore cannot block Ctrl+C.
 pub async fn run_server(config: Config, shutdown: impl Future<Output = ()> + Send + 'static) -> Result<RunOutcome, String> {
     let state = AppState::new(config.clone())?;
+    // Clear detached leftovers from a previous Kriel run (for example an Easy Horizon engine
+    // that kept the world lock after its wrapper process exited).
+    if let Ok(apps) = state.db.list_apps() {
+        for app in apps.iter().filter(|a| a.kind == "game") {
+            platform::terminate_tagged_processes(&app.id, &app.data_dir, Duration::from_millis(300));
+        }
+    }
     state.manager.startup().await?;
     // Any game install that was in progress when Kriel stopped cannot resume on its own.
     if let Ok(games) = state.db.list_games() {
