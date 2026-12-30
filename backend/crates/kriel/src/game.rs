@@ -1293,7 +1293,11 @@ async fn install_inner(state: &Arc<ServerState>, app_id: &str, start_after: bool
 }
 
 pub fn summary_for(state: &ServerState, game: &GameRecord, app: &AppRecord) -> GameServerSummary {
-    let mods_count = state.db.game_mods_count(&game.app_id).unwrap_or(0) as usize;
+    let mods_count = if game.loader == LOADER_EASY_HORIZON {
+        crate::game_mods::count_installed(game)
+    } else {
+        state.db.game_mods_count(&game.app_id).unwrap_or(0) as usize
+    };
     let app_summary = state.manager.app_summary(state, app);
     GameServerSummary {
         id: app.id.clone(),
@@ -1509,6 +1513,25 @@ pub async fn update(state: &Arc<ServerState>, app_id: &str, upd: GameUpdate, act
     let old_app = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("game server app not found"))?;
     let mut app = old_app.clone();
 
+    let rename_to = match upd.name.as_deref() {
+        Some(raw) => {
+            let new_name = validate_game_name(raw)?;
+            if new_name != old_app.name {
+                if old_game.install_state != "ready" {
+                    return Err(ApiError::validation("server must finish installing before renaming"));
+                }
+                let apps = state.db.list_apps()?;
+                if apps.iter().any(|a| a.id != app_id && a.name.eq_ignore_ascii_case(&new_name)) {
+                    return Err(ApiError::conflict(format!("a server named '{new_name}' already exists")));
+                }
+                Some(new_name)
+            } else {
+                None
+            }
+        }
+        None => None,
+    };
+
     let target_mc = match upd.mc_version.as_deref() {
         Some(v) => validate_mc_version(v)?,
         None => old_game.mc_version.clone(),
@@ -1634,6 +1657,91 @@ pub async fn update(state: &Arc<ServerState>, app_id: &str, upd: GameUpdate, act
             game.backup_root = Some(canon.display().to_string());
         }
         backup_changed = true;
+    }
+    if let Some(new_name) = rename_to.as_deref() {
+        let old_dir = PathBuf::from(&old_game.server_dir);
+        let parent = old_dir
+            .parent()
+            .ok_or_else(|| ApiError::internal("server folder has no parent folder"))?
+            .to_path_buf();
+        let new_dir = parent.join(new_name);
+        if new_dir.exists() {
+            return Err(ApiError::conflict(format!("server folder {} already exists", new_dir.display())));
+        }
+        let parent_canon = fs::canonicalize(&parent).map_err(|e| ApiError::validation(format!("server root is not accessible: {e}")))?;
+        let allowed: Vec<PathBuf> = allowed_game_roots(state).iter().filter_map(|p| fs::canonicalize(p).ok()).collect();
+        if !allowed.iter().any(|r| parent_canon == *r || parent_canon.starts_with(r)) {
+            return Err(ApiError::forbidden("server folder resolves outside the configured game roots"));
+        }
+        let was_running = old_app.desired_state == DesiredState::Running || state.manager.runtime_status(app_id).state.is_active();
+        if was_running {
+            state.manager.stop_app(app_id).await?;
+        }
+        if old_dir.exists() {
+            fs::rename(&old_dir, &new_dir).map_err(|e| {
+                ApiError::internal(format!(
+                    "cannot rename server folder {} to {}: {e}",
+                    old_dir.display(),
+                    new_dir.display()
+                ))
+            })?;
+        }
+        let sep = std::path::MAIN_SEPARATOR;
+        let old_prefix = format!("{}{sep}", old_dir.display().to_string().trim_end_matches(['/', '\\']));
+        let new_prefix = format!("{}{sep}", new_dir.display().to_string().trim_end_matches(['/', '\\']));
+        if let Err(e) = state.db.rewrite_release_paths(app_id, &old_prefix, &new_prefix) {
+            let _ = fs::rename(&new_dir, &old_dir);
+            return Err(e.into());
+        }
+        app.name = new_name.to_string();
+        app.working_dir = Some(new_dir.display().to_string());
+        app.data_dir = new_dir.display().to_string();
+        app.updated_at = now_ms();
+        game.server_dir = new_dir.display().to_string();
+        game.updated_at = now_ms();
+        if let Err(e) = state.db.update_app(&app) {
+            let _ = state.db.rewrite_release_paths(app_id, &new_prefix, &old_prefix);
+            let _ = fs::rename(&new_dir, &old_dir);
+            return Err(e.into());
+        }
+        if let Err(e) = state.db.update_game(&game) {
+            let mut restore_app = app.clone();
+            restore_app.name = old_app.name.clone();
+            restore_app.working_dir = old_app.working_dir.clone();
+            restore_app.data_dir = old_app.data_dir.clone();
+            let _ = state.db.update_app(&restore_app);
+            let _ = state.db.rewrite_release_paths(app_id, &new_prefix, &old_prefix);
+            let _ = fs::rename(&new_dir, &old_dir);
+            return Err(e.into());
+        }
+        if let (Ok(old_bak), Ok(new_bak)) = (
+            backup_dir_for(state, &old_app.name, game.backup_root.as_deref()),
+            backup_dir_for(state, new_name, game.backup_root.as_deref()),
+        ) {
+            if old_bak != new_bak {
+                let old_has = fs::read_dir(&old_bak).map(|mut rd| rd.next().is_some()).unwrap_or(false);
+                let new_has = fs::read_dir(&new_bak).map(|mut rd| rd.next().is_some()).unwrap_or(false);
+                if old_has && !new_has && fs::remove_dir(&new_bak).is_ok() {
+                    if let Err(e) = fs::rename(&old_bak, &new_bak) {
+                        tracing::warn!("could not move backup folder after rename: {e}");
+                    }
+                }
+            }
+        }
+        state.audit(
+            actor,
+            "game.renamed",
+            new_name,
+            &format!("id={app_id} from={} to={new_name} dir={}", old_app.name, new_dir.display()),
+        );
+        if was_running && !version_change {
+            if let Err(e) = state.manager.start_app(app_id).await {
+                return Err(ApiError::internal(format!(
+                    "Server renamed to {new_name}, but it could not be started again: {}",
+                    e.message
+                )));
+            }
+        }
     }
     if version_change {
         let resolved_loader = target_loader.clone().unwrap_or_default();
@@ -1766,7 +1874,7 @@ pub async fn auto_update_loop(state: Arc<ServerState>) {
         }
         let games = state.db.list_games().unwrap_or_default();
         for g in games {
-            if g.install_state != "ready" {
+            if g.install_state != "ready" || g.loader != LOADER_FABRIC {
                 continue;
             }
             match crate::game_mods::update_mods(&state, &g.app_id, None, true).await {

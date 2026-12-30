@@ -1,8 +1,11 @@
-//! Modrinth integration for Minecraft Fabric servers: search, install, list and update mods.
-//! Easy Horizon Server uses Horizon wasm mods, not Modrinth Fabric jars.
+//! Mods for game servers: Modrinth jars for Fabric, and uploaded `.hmod` packages for
+//! Easy Horizon Server (`horizon-mods/` plus `horizon-mods.txt`).
+use std::collections::BTreeSet;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::UNIX_EPOCH;
 
 use serde_json::Value;
 use sha2::{Digest, Sha512};
@@ -60,9 +63,15 @@ async fn verify_sha512(path: &Path, expected: &str) -> Result<bool, ApiError> {
 }
 
 fn mod_dirs(game: &GameRecord) -> (PathBuf, PathBuf) {
-    let root = PathBuf::from(&game.server_dir);
-    let mods = root.join("mods");
-    (root, mods)
+    if game.loader == game::LOADER_EASY_HORIZON {
+        let root = game::easy_horizon_server_dir(Path::new(&game.server_dir));
+        let mods = root.join("horizon-mods");
+        (root, mods)
+    } else {
+        let root = PathBuf::from(&game.server_dir);
+        let mods = root.join("mods");
+        (root, mods)
+    }
 }
 
 pub fn mods_dir_for(state: &ServerState, app_id: &str) -> Result<PathBuf, ApiError> {
@@ -71,14 +80,23 @@ pub fn mods_dir_for(state: &ServerState, app_id: &str) -> Result<PathBuf, ApiErr
     Ok(mods)
 }
 
-pub fn validate_local_mod_name(filename: &str) -> Result<String, ApiError> {
+pub fn validate_local_mod_name(loader: &str, filename: &str) -> Result<String, ApiError> {
     let base = filename.replace('\\', "/");
     let base = base.rsplit('/').next().unwrap_or("").trim();
+    let (ext, label) = if loader == game::LOADER_EASY_HORIZON {
+        (".hmod", "a valid .hmod filename is required")
+    } else {
+        (".jar", "a valid .jar filename is required")
+    };
     if base.is_empty() || base == "." || base == ".." || base.len() > 200 {
-        return Err(ApiError::validation("a valid .jar filename is required"));
+        return Err(ApiError::validation(label));
     }
-    if !base.to_ascii_lowercase().ends_with(".jar") {
-        return Err(ApiError::validation("only .jar mod files can be uploaded"));
+    if !base.to_ascii_lowercase().ends_with(ext) {
+        return Err(ApiError::validation(if loader == game::LOADER_EASY_HORIZON {
+            "only .hmod Horizon mod files can be uploaded"
+        } else {
+            "only .jar mod files can be uploaded"
+        }));
     }
     if base.chars().any(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*')) {
         return Err(ApiError::validation("mod filename contains unsupported characters"));
@@ -86,16 +104,221 @@ pub fn validate_local_mod_name(filename: &str) -> Result<String, ApiError> {
     Ok(base.to_string())
 }
 
+#[derive(Clone, Debug)]
+struct HmodManifest {
+    id: String,
+    name: String,
+    version: String,
+    native: bool,
+}
+
+fn parse_toml_scalar(raw: &str) -> String {
+    let raw = raw.trim_start();
+    if let Some(rest) = raw.strip_prefix('"') {
+        let mut out = String::new();
+        let mut chars = rest.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '"' => break,
+                '\\' => match chars.next() {
+                    Some('n') => out.push('\n'),
+                    Some('t') => out.push('\t'),
+                    Some('r') => out.push('\r'),
+                    Some(other) => out.push(other),
+                    None => break,
+                },
+                _ => out.push(c),
+            }
+        }
+        return out;
+    }
+    if let Some(rest) = raw.strip_prefix('\'') {
+        return rest.split('\'').next().unwrap_or("").to_string();
+    }
+    raw.split('#').next().unwrap_or("").trim().to_string()
+}
+
+fn parse_hmod_manifest(text: &str) -> Result<HmodManifest, String> {
+    let mut id = String::new();
+    let mut name = String::new();
+    let mut version = String::new();
+    let mut native = false;
+    let mut section = String::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line[1..line.len() - 1].trim().to_string();
+            if section == "native" || section.starts_with("native.") {
+                native = true;
+            }
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let key = key.trim();
+        if section == "native" || section.starts_with("native.") {
+            native = true;
+        }
+        if section.is_empty() {
+            match key {
+                "id" => id = parse_toml_scalar(value),
+                "name" => name = parse_toml_scalar(value),
+                "version" => version = parse_toml_scalar(value),
+                "native" => {
+                    let v = value.trim();
+                    if !v.is_empty() && !v.starts_with('#') {
+                        native = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let id = id.trim().to_string();
+    let valid_id = (1..=64).contains(&id.len())
+        && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        && !matches!(id.as_str(), "con" | "prn" | "aux" | "nul");
+    if !valid_id {
+        return Err("horizon-mod.toml has an invalid or missing mod id".to_string());
+    }
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("horizon-mod.toml is missing the mod name".to_string());
+    }
+    let version = version.trim().to_string();
+    if version.is_empty() {
+        return Err("horizon-mod.toml is missing the mod version".to_string());
+    }
+    Ok(HmodManifest { id, name, version, native })
+}
+
+fn inspect_hmod(path: &Path) -> Result<HmodManifest, String> {
+    let file = fs::File::open(path).map_err(|e| format!("cannot open .hmod file: {e}"))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("not a valid .hmod ZIP package: {e}"))?;
+    let mut manifest_text = None;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| format!("cannot read .hmod entry: {e}"))?;
+        let name = entry.name().trim_start_matches("./").to_string();
+        if name == "horizon-mod.toml" {
+            if entry.size() > 1024 * 1024 {
+                return Err("horizon-mod.toml is too large".to_string());
+            }
+            let mut text = String::new();
+            entry.read_to_string(&mut text).map_err(|e| format!("cannot read horizon-mod.toml: {e}"))?;
+            manifest_text = Some(text);
+            break;
+        }
+    }
+    let Some(text) = manifest_text else {
+        return Err("this .hmod file has no horizon-mod.toml manifest".to_string());
+    };
+    parse_hmod_manifest(&text)
+}
+
+/// Validate an uploaded Easy Horizon `.hmod` before it is stored and return its canonical
+/// storage filename (`<mod id>.hmod`).
+pub fn validate_hmod_upload(path: &Path) -> Result<String, ApiError> {
+    let manifest = inspect_hmod(path).map_err(ApiError::validation)?;
+    if manifest.native {
+        return Err(ApiError::validation(
+            "this is a native Horizon mod and needs a custom-built server engine; upload a content or WebAssembly .hmod instead",
+        ));
+    }
+    Ok(format!("{}.hmod", manifest.id))
+}
+
+fn horizon_enabled_ids(root: &Path) -> BTreeSet<String> {
+    let text = fs::read_to_string(root.join("horizon-mods.txt")).unwrap_or_default();
+    text.lines()
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(_, value)| value.trim() == "true")
+        .filter_map(|(key, _)| key.trim().strip_prefix("mod."))
+        .map(str::to_string)
+        .collect()
+}
+
+fn set_horizon_mod_enabled(root: &Path, id: &str, enabled: bool) -> Result<(), String> {
+    let path = root.join("horizon-mods.txt");
+    let text = fs::read_to_string(&path).unwrap_or_default();
+    let prefix = format!("mod.{id}:");
+    let mut out: Vec<String> = Vec::new();
+    let mut wrote = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with(&prefix) {
+            if enabled && !wrote {
+                out.push(format!("mod.{id}:true"));
+                wrote = true;
+            }
+        } else {
+            out.push(line.to_string());
+        }
+    }
+    if enabled && !wrote {
+        out.push(format!("mod.{id}:true"));
+    }
+    let mut content = out.join("\n");
+    if !content.is_empty() {
+        content.push('\n');
+    }
+    fs::write(&path, content).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+pub fn count_installed(game: &GameRecord) -> usize {
+    if game.loader != game::LOADER_EASY_HORIZON {
+        return 0;
+    }
+    let (_root, mods_dir) = mod_dirs(game);
+    fs::read_dir(mods_dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    !name.starts_with('.') && name.to_ascii_lowercase().ends_with(".hmod") && e.path().is_file()
+                })
+                .count()
+        })
+        .unwrap_or(0)
+}
+
 pub fn register_local_mod(state: Arc<ServerState>, app_id: &str, filename: &str) -> Result<GameModInfo, ApiError> {
     let (game, _app) = load_game(&state, app_id)?;
-    let (_root, mods_dir) = mod_dirs(&game);
-    let name = validate_local_mod_name(filename)?;
+    let (root, mods_dir) = mod_dirs(&game);
+    let name = validate_local_mod_name(&game.loader, filename)?;
     if !mods_dir.join(&name).is_file() {
-        return Err(ApiError::validation("uploaded mod file was not found in mods/"));
+        return Err(ApiError::validation(if game.loader == game::LOADER_EASY_HORIZON {
+            "uploaded mod file was not found in horizon-mods/"
+        } else {
+            "uploaded mod file was not found in mods/"
+        }));
+    }
+    let now = now_ms();
+    if game.loader == game::LOADER_EASY_HORIZON {
+        let manifest = inspect_hmod(&mods_dir.join(&name)).map_err(ApiError::validation)?;
+        if manifest.native {
+            return Err(ApiError::validation(
+                "this is a native Horizon mod and needs a custom-built server engine; upload a content or WebAssembly .hmod instead",
+            ));
+        }
+        set_horizon_mod_enabled(&root, &manifest.id, true).map_err(|e| ApiError::internal(format!("cannot enable mod in horizon-mods.txt: {e}")))?;
+        return Ok(GameModInfo {
+            project_id: format!("local:{name}"),
+            slug: "local".into(),
+            title: manifest.name,
+            version_id: "local".into(),
+            version_number: manifest.version,
+            filename: name,
+            icon_url: None,
+            auto_update: false,
+            enabled: Some(true),
+            installed_at: now,
+            updated_at: now,
+            update_available: None,
+        });
     }
     let project_id = format!("local:{}", name);
     let existing = state.db.get_game_mod(app_id, &project_id)?;
-    let now = now_ms();
     let rec = GameModRecord {
         app_id: app_id.to_string(),
         project_id,
@@ -118,14 +341,19 @@ fn load_game(state: &ServerState, app_id: &str) -> Result<(GameRecord, AppRecord
     if game.install_state != "ready" {
         return Err(ApiError::validation("wait for the Minecraft server installation to finish before managing mods"));
     }
-    if game.loader != game::LOADER_FABRIC {
-        return Err(ApiError::validation("Modrinth mods are only supported on Fabric servers"));
-    }
     Ok((game, app))
+}
+
+fn require_fabric(game: &GameRecord, what: &str) -> Result<(), ApiError> {
+    if game.loader != game::LOADER_FABRIC {
+        return Err(ApiError::validation(format!("{what} is only available for Fabric servers")));
+    }
+    Ok(())
 }
 
 pub async fn search(state: &ServerState, app_id: &str, query: &str, limit: usize, include_all: bool) -> Result<ModSearchResponse, ApiError> {
     let (game, _app) = load_game(state, app_id)?;
+    require_fabric(&game, "Modrinth search")?;
     let q = query.trim();
     let limit = limit.clamp(1, 40);
     let server_filter = if include_all {
@@ -267,6 +495,7 @@ fn info_from_record(m: &GameModRecord, update_available: Option<String>) -> Game
         filename: m.filename.clone(),
         icon_url: m.icon_url.clone(),
         auto_update: m.auto_update,
+        enabled: None,
         installed_at: m.installed_at,
         updated_at: m.updated_at,
         update_available,
@@ -275,6 +504,52 @@ fn info_from_record(m: &GameModRecord, update_available: Option<String>) -> Game
 
 pub async fn list(state: &ServerState, app_id: &str, check_updates: bool) -> Result<Vec<GameModInfo>, ApiError> {
     let (game, _app) = game::load_pair(state, app_id)?;
+    if game.install_state != "ready" {
+        return Err(ApiError::validation("wait for the Minecraft server installation to finish before managing mods"));
+    }
+    if game.loader == game::LOADER_EASY_HORIZON {
+        let (root, mods_dir) = mod_dirs(&game);
+        let enabled = horizon_enabled_ids(&root);
+        let mut out = Vec::new();
+        if let Ok(rd) = fs::read_dir(&mods_dir) {
+            for entry in rd.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with('.') || !name.to_ascii_lowercase().ends_with(".hmod") {
+                    continue;
+                }
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let modified = fs::metadata(&path)
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                let (id, title, version) = match inspect_hmod(&path) {
+                    Ok(manifest) => (manifest.id, manifest.name, manifest.version),
+                    Err(_) => (name.trim_end_matches(".hmod").trim_end_matches(".HMOD").to_string(), name.clone(), String::new()),
+                };
+                out.push(GameModInfo {
+                    project_id: format!("local:{name}"),
+                    slug: "local".into(),
+                    title,
+                    version_id: "local".into(),
+                    version_number: version,
+                    filename: name,
+                    icon_url: None,
+                    auto_update: false,
+                    enabled: Some(enabled.contains(&id)),
+                    installed_at: modified,
+                    updated_at: modified,
+                    update_available: None,
+                });
+            }
+        }
+        out.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()).then_with(|| a.filename.cmp(&b.filename)));
+        return Ok(out);
+    }
     let mods = state.db.list_game_mods(app_id)?;
     if !check_updates {
         return Ok(mods.iter().map(|m| info_from_record(m, None)).collect());
@@ -296,6 +571,7 @@ pub async fn list(state: &ServerState, app_id: &str, check_updates: bool) -> Res
 
 pub async fn install(state: &Arc<ServerState>, app_id: &str, project_id: &str) -> Result<GameModInfo, ApiError> {
     let (game, _app) = load_game(state, app_id)?;
+    require_fabric(&game, "Modrinth installs")?;
     let project_id = project_id.trim();
     if project_id.is_empty() || project_id.len() > 80 || !project_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
         return Err(ApiError::validation("invalid Modrinth project id"));
@@ -341,6 +617,7 @@ pub async fn update_mods(
     respect_auto_flag: bool,
 ) -> Result<ModsUpdateResponse, ApiError> {
     let (game, _app) = load_game(state, app_id)?;
+    require_fabric(&game, "Modrinth mod updates")?;
     let (_root, mods_dir) = mod_dirs(&game);
     let installed = state.db.list_game_mods(app_id)?;
     let selected: Vec<GameModRecord> = match &project_ids {
@@ -397,6 +674,25 @@ pub async fn update_mods(
 
 pub fn delete_mod(state: &Arc<ServerState>, app_id: &str, project_id: &str) -> Result<(), ApiError> {
     let (game, _app) = game::load_pair(state, app_id)?;
+    if game.loader == game::LOADER_EASY_HORIZON {
+        let Some(filename) = project_id.strip_prefix("local:") else {
+            return Err(ApiError::validation("invalid Horizon mod id"));
+        };
+        let name = validate_local_mod_name(&game.loader, filename)?;
+        if name != filename {
+            return Err(ApiError::validation("invalid Horizon mod filename"));
+        }
+        let (root, mods_dir) = mod_dirs(&game);
+        let path = mods_dir.join(&name);
+        if !path.is_file() {
+            return Err(ApiError::not_found("mod is not installed"));
+        }
+        if let Ok(manifest) = inspect_hmod(&path) {
+            let _ = set_horizon_mod_enabled(&root, &manifest.id, false);
+        }
+        fs::remove_file(&path).map_err(|e| ApiError::internal(format!("cannot remove mod file: {e}")))?;
+        return Ok(());
+    }
     let Some(rec) = state.db.get_game_mod(app_id, project_id)? else {
         return Err(ApiError::not_found("mod is not installed"));
     };
@@ -410,6 +706,8 @@ pub fn delete_mod(state: &Arc<ServerState>, app_id: &str, project_id: &str) -> R
 }
 
 pub async fn set_auto_update(state: &Arc<ServerState>, app_id: &str, project_id: &str, auto_update: bool) -> Result<GameModInfo, ApiError> {
+    let (game, _app) = load_game(state, app_id)?;
+    require_fabric(&game, "Mod auto-update")?;
     let mut rec = state.db.get_game_mod(app_id, project_id)?.ok_or_else(|| ApiError::not_found("mod is not installed"))?;
     if rec.project_id.starts_with("local:") {
         return Err(ApiError::validation("custom uploaded mods are not updated from Modrinth"));
@@ -418,4 +716,49 @@ pub async fn set_auto_update(state: &Arc<ServerState>, app_id: &str, project_id:
     rec.updated_at = now_ms();
     state.db.upsert_game_mod(&rec)?;
     Ok(info_from_record(&rec, None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_horizon_mod_manifests() {
+        let text = r#"
+id = "ruby"
+name = "Ruby Gems" # inline comment
+version = "1.2.0"
+api = "0.2"
+side = "both"
+
+[wasm]
+api = "0.2"
+"#;
+        let manifest = parse_hmod_manifest(text).unwrap();
+        assert_eq!(manifest.id, "ruby");
+        assert_eq!(manifest.name, "Ruby Gems");
+        assert_eq!(manifest.version, "1.2.0");
+        assert!(!manifest.native);
+
+        let native = "id = 'smp'\nname = \"SMP\"\nversion = \"0.1\"\n[native]\nhorizon = \"abc\"\n";
+        assert!(parse_hmod_manifest(native).unwrap().native);
+        assert!(parse_hmod_manifest("id = \"Bad-Id\"\nname = \"x\"\nversion = \"1\"").is_err());
+        assert!(parse_hmod_manifest("id = \"ruby\"\nname = \"x\"").is_err());
+    }
+
+    #[test]
+    fn enables_and_disables_horizon_mods_preserving_other_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("horizon-mods.txt"), "mod.other:true\nwasm.memory_cap_mib:512\n").unwrap();
+        set_horizon_mod_enabled(root, "ruby", true).unwrap();
+        set_horizon_mod_enabled(root, "ruby", true).unwrap();
+        let text = fs::read_to_string(root.join("horizon-mods.txt")).unwrap();
+        assert_eq!(text, "mod.other:true\nwasm.memory_cap_mib:512\nmod.ruby:true\n");
+        assert!(horizon_enabled_ids(root).contains("ruby"));
+        set_horizon_mod_enabled(root, "ruby", false).unwrap();
+        let text = fs::read_to_string(root.join("horizon-mods.txt")).unwrap();
+        assert_eq!(text, "mod.other:true\nwasm.memory_cap_mib:512\n");
+        assert!(!horizon_enabled_ids(root).contains("ruby"));
+    }
 }

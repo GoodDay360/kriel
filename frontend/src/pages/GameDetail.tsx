@@ -48,13 +48,10 @@ export function GameDetailPage(props: { id: string }): any {
     if (g.loader === "easy-horizon") return "Easy Horizon";
     return `Fabric${g.loader_version ? ` ${g.loader_version}` : ""}`;
   };
-  const tabs = () => (isEasyHorizon() ? GAME_TABS.filter((t) => t.id !== "mods") : GAME_TABS);
   const [manualRefreshing, setManualRefreshing] = createSignal(false);
   const activeTab = createMemo<GameTab>(() => {
     const r = location().route;
-    const tab = r.name === "game" ? r.tab : "console";
-    if (tab === "mods" && isEasyHorizon()) return "console";
-    return tab;
+    return r.name === "game" ? r.tab : "console";
   });
   const goTab = (tab: GameTab) => {
     navigate(tab === "console" ? `/games/${encodeURIComponent(props.id)}` : `/games/${encodeURIComponent(props.id)}?tab=${tab}`);
@@ -352,7 +349,7 @@ export function GameDetailPage(props: { id: string }): any {
 
             <Show when={installed()}>
               <div class="tabs-list mb-4" role="tablist" aria-label="Game server sections">
-                <For each={tabs()}>
+                <For each={GAME_TABS}>
                   {(t) => (
                     <button
                       type="button"

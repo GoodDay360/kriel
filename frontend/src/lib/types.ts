@@ -520,6 +520,7 @@ export interface GameCreate {
 }
 
 export interface GameUpdate {
+  name?: string;
   memory_mb?: number;
   xms_mb?: number;
   custom_args?: string;
@@ -556,6 +557,7 @@ export interface GameModInfo {
   filename: string;
   icon_url: string | null;
   auto_update: boolean;
+  enabled: boolean | null;
   installed_at: number;
   updated_at: number;
   update_available: string | null;

@@ -5,7 +5,7 @@ import type { GameServerDetail } from "../../lib/types";
 import { confirmDialog } from "../../lib/confirm";
 import { navigate } from "../../lib/location";
 import { toast, toastError } from "../../lib/toast";
-import { formatDateTime } from "../../lib/format";
+import { formatDateTime, isValidAppName } from "../../lib/format";
 import { meta } from "../../lib/session";
 import { Button, Card, Field } from "../../components/ui";
 import { Icon } from "../../components/icons";
@@ -13,6 +13,8 @@ import { Icon } from "../../components/icons";
 export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () => void }): any {
   const qc = useQueryClient();
   const isEasyHorizon = () => props.game.loader === "easy-horizon";
+  const [serverName, setServerName] = createSignal(props.game.name);
+  const [nameError, setNameError] = createSignal<string | null>(null);
   const [mcVersion, setMcVersion] = createSignal(props.game.mc_version);
   const [loaderVersion, setLoaderVersion] = createSignal(props.game.loader_version ?? "");
   const versionsQ = createQuery(() => ({
@@ -54,6 +56,7 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
   const saveMut = createMutation(() => ({
     mutationFn: () => {
       const payload = {
+        name: serverName().trim(),
         memory_mb: Number(memory()),
         xms_mb: Number(xms()),
         custom_args: customArgs().trim(),
@@ -65,6 +68,7 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
       return updateGame(props.game.id, payload);
     },
     onSuccess: (detail) => {
+      setServerName(detail.name);
       qc.setQueryData(["game", props.game.id], detail);
       void qc.invalidateQueries({ queryKey: ["games"] });
       if (detail.install_state === "installing") {
@@ -95,6 +99,16 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
 
   const validate = () => {
     let ok = true;
+    const n = serverName().trim();
+    if (!n) {
+      setNameError("Give the server a name.");
+      ok = false;
+    } else if (!isValidAppName(n)) {
+      setNameError("Use letters, digits, dots, dashes or underscores (max 64 chars, starting with a letter/digit).");
+      ok = false;
+    } else {
+      setNameError(null);
+    }
     const m = Number(memory());
     const x = Number(xms());
     if (!Number.isInteger(m) || m < 256 || m > 262144) {
@@ -167,6 +181,21 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
         </div>
         <div class="p-4 flex flex-col gap-4">
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            <Field
+              label="Server name"
+              for="gs-name"
+              required
+              error={nameError()}
+              hint="Renaming moves the server folder and restarts a running server."
+            >
+              <input
+                id="gs-name"
+                class="input"
+                maxlength={64}
+                value={serverName()}
+                onInput={(e) => setServerName(e.currentTarget.value)}
+              />
+            </Field>
             <Show
               when={!isEasyHorizon()}
               fallback={

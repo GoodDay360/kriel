@@ -67,6 +67,7 @@ pub fn routes() -> Router<Arc<ServerState>> {
         .route("/games/{id}/kill", post(kill_game))
         .route("/games/{id}/console", post(send_console))
         .route("/games/{id}/backups", get(list_backups).post(run_backup))
+        .route("/games/{id}/backups/{filename}/download", get(download_backup))
         .route("/games/{id}/backups/{filename}", delete(delete_backup))
         .route("/games/{id}/mods", get(list_mods).post(install_mod))
         .route("/games/{id}/mods/search", get(search_mods))
@@ -513,6 +514,25 @@ async fn delete_backup(State(state): State<Arc<ServerState>>, Path((id, filename
     Ok(Json(serde_json::json!({})))
 }
 
+async fn download_backup(State(state): State<Arc<ServerState>>, Path((id, filename)): Path<(String, String)>, auth: AuthCtx) -> Result<Response, ApiError> {
+    require_admin(&auth)?;
+    let path = game_backup::backup_file_path(&state, &id, &filename)?;
+    let meta = tokio::fs::metadata(&path).await.map_err(|e| ApiError::internal(format!("cannot read backup metadata: {e}")))?;
+    let file = tokio::fs::File::open(&path).await.map_err(|e| ApiError::internal(format!("cannot open backup: {e}")))?;
+    let stream = ReaderStream::new(file);
+    let filename = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| filename.clone());
+    let safe_name: String = filename.chars().filter(|c| *c != '"' && *c != '\r' && *c != '\n').collect();
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/gzip")
+        .header(header::CONTENT_LENGTH, meta.len().to_string())
+        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{safe_name}\""))
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::from_stream(stream))
+        .map_err(|e| ApiError::internal(format!("response error: {e}")))
+        .map(|r| r.into_response())
+}
+
 
 async fn upload_mod(
     State(state): State<Arc<ServerState>>,
@@ -522,7 +542,8 @@ async fn upload_mod(
     req: Request,
 ) -> Result<(StatusCode, Json<GameModInfo>), ApiError> {
     require_admin(&auth)?;
-    let filename = game_mods::validate_local_mod_name(q.name.as_deref().unwrap_or(""))?;
+    let (game_rec, _) = game::load_pair(&state, &id)?;
+    let mut filename = game_mods::validate_local_mod_name(&game_rec.loader, q.name.as_deref().unwrap_or(""))?;
     let mods_dir = game_mods::mods_dir_for(&state, &id)?;
     tokio::fs::create_dir_all(&mods_dir)
         .await
@@ -578,7 +599,16 @@ async fn upload_mod(
     };
     if !is_jar {
         let _ = tokio::fs::remove_file(&tmp).await;
-        return Err(ApiError::validation("uploaded mod must be a .jar (ZIP) file"));
+        return Err(ApiError::validation("uploaded mod must be a .jar or .hmod (ZIP) file"));
+    }
+    if game_rec.loader == game::LOADER_EASY_HORIZON {
+        match game_mods::validate_hmod_upload(&tmp) {
+            Ok(storage_name) => filename = storage_name,
+            Err(e) => {
+                let _ = tokio::fs::remove_file(&tmp).await;
+                return Err(e);
+            }
+        }
     }
     let dest = mods_dir.join(&filename);
     if let Ok(sm) = std::fs::symlink_metadata(&dest) {
@@ -595,7 +625,13 @@ async fn upload_mod(
         let _ = tokio::fs::remove_file(&tmp).await;
         return Err(ApiError::internal(format!("cannot store mod file: {e}")));
     }
-    let info = game_mods::register_local_mod(state.clone(), &id, &filename)?;
+    let info = match game_mods::register_local_mod(state.clone(), &id, &filename) {
+        Ok(info) => info,
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&dest).await;
+            return Err(e);
+        }
+    };
     state.audit(&auth.actor, "game.mod_uploaded", &id, &format!("filename={filename} size={total}"));
     Ok((StatusCode::CREATED, Json(info)))
 }

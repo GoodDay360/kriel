@@ -397,6 +397,26 @@ impl Db {
         self.lock()?.execute("DELETE FROM releases WHERE id = ?1", params![id])?;
         Ok(())
     }
+    /// Move stored release executable paths from one server folder prefix to another.
+    pub fn rewrite_release_paths(&self, app_id: &str, old_prefix: &str, new_prefix: &str) -> rusqlite::Result<()> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        let rows: Vec<(String, String)> = {
+            let mut stmt = tx.prepare(
+                "SELECT id, executable_path FROM releases WHERE app_id = ?1 AND executable_path IS NOT NULL",
+            )?;
+            let mapped = stmt.query_map(params![app_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            mapped.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for (id, path) in rows {
+            if let Some(rest) = path.strip_prefix(old_prefix) {
+                let updated = format!("{new_prefix}{rest}");
+                tx.execute("UPDATE releases SET executable_path = ?2 WHERE id = ?1", params![id, updated])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
 
     // ---------- deploys ----------
     pub fn insert_deploy(&self, d: &DeployRecord) -> rusqlite::Result<()> {

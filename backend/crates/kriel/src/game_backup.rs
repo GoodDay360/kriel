@@ -233,7 +233,7 @@ pub fn list(state: &ServerState, app_id: &str) -> Result<GameBackupsResponse, Ap
     })
 }
 
-pub fn delete_backup(state: &Arc<ServerState>, app_id: &str, filename: &str) -> Result<(), ApiError> {
+pub fn backup_file_path(state: &ServerState, app_id: &str, filename: &str) -> Result<std::path::PathBuf, ApiError> {
     let game = state.db.get_game(app_id)?.ok_or_else(|| ApiError::not_found("game server not found"))?;
     let app = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("game server app not found"))?;
     let name = filename.trim();
@@ -246,6 +246,14 @@ pub fn delete_backup(state: &Arc<ServerState>, app_id: &str, filename: &str) -> 
     if canon.parent() != Some(dir.as_path()) {
         return Err(ApiError::forbidden("backup path resolves outside the backup folder"));
     }
+    if !canon.is_file() {
+        return Err(ApiError::not_found("backup file not found"));
+    }
+    Ok(canon)
+}
+
+pub fn delete_backup(state: &Arc<ServerState>, app_id: &str, filename: &str) -> Result<(), ApiError> {
+    let canon = backup_file_path(state, app_id, filename)?;
     fs::remove_file(&canon).map_err(|e| ApiError::internal(format!("cannot delete backup: {e}")))?;
     Ok(())
 }

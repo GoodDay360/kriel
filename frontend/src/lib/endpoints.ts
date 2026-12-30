@@ -212,3 +212,5 @@ export const runGameBackup = (id: string) =>
   api.post<GameBackupsResponse>(`/api/games/${encodeURIComponent(id)}/backups`, {});
 export const deleteGameBackup = (id: string, filename: string) =>
   api.del<Record<string, never>>(`/api/games/${encodeURIComponent(id)}/backups/${encodeURIComponent(filename)}`);
+export const gameBackupDownloadPath = (id: string, filename: string) =>
+  `/api/games/${encodeURIComponent(id)}/backups/${encodeURIComponent(filename)}/download`;

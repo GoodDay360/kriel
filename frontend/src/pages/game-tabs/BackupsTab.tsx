@@ -2,13 +2,14 @@ import { createSignal, For, Show } from "solid-js";
 import { createMutation, createQuery, useQueryClient } from "@tanstack/solid-query";
 import {
   deleteGameBackup,
+  gameBackupDownloadPath,
   getGameBackups,
   getGameMeta,
   runGameBackup,
   updateGame,
 } from "../../lib/endpoints";
 import type { GameServerDetail, GameBackupFile } from "../../lib/types";
-import { errorMessage } from "../../lib/api";
+import { downloadFile, errorMessage } from "../../lib/api";
 import { confirmDialog } from "../../lib/confirm";
 import { toast, toastError } from "../../lib/toast";
 import { formatBytes, formatDateTime } from "../../lib/format";
@@ -32,6 +33,7 @@ export function GameBackupsTab(props: { game: GameServerDetail; onChanged: () =>
   const [intervalHours, setIntervalHours] = createSignal(String(props.game.backup_interval_hours));
   const [count, setCount] = createSignal(String(props.game.backup_count));
   const [root, setRoot] = createSignal(props.game.backup_root ?? "");
+  const [downloading, setDownloading] = createSignal<string | null>(null);
 
   const roots = () => {
     const list = metaQ.data?.backup_roots ?? [];
@@ -77,6 +79,18 @@ export function GameBackupsTab(props: { game: GameServerDetail; onChanged: () =>
     },
     onError: (err) => toastError(err, "Could not delete backup"),
   }));
+
+  const downloadBackup = async (filename: string) => {
+    if (downloading()) return;
+    setDownloading(filename);
+    try {
+      await downloadFile(gameBackupDownloadPath(props.game.id, filename), filename);
+    } catch (err) {
+      toastError(err, "Could not download backup");
+    } finally {
+      setDownloading(null);
+    }
+  };
 
   const confirmDelete = async (filename: string) => {
     const ok = await confirmDialog({
@@ -214,14 +228,27 @@ export function GameBackupsTab(props: { game: GameServerDetail; onChanged: () =>
                     {formatBytes(f.size)} · {formatDateTime(f.created_at)}
                   </div>
                 </div>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon="trash"
-                  aria-label={`Delete ${f.filename}`}
-                  loading={deleteMut.isPending}
-                  onClick={() => void confirmDelete(f.filename)}
-                />
+                <div class="flex items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon="download"
+                    aria-label={`Download ${f.filename}`}
+                    loading={downloading() === f.filename}
+                    disabled={downloading() !== null}
+                    onClick={() => void downloadBackup(f.filename)}
+                  >
+                    Download
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon="trash"
+                    aria-label={`Delete ${f.filename}`}
+                    loading={deleteMut.isPending}
+                    onClick={() => void confirmDelete(f.filename)}
+                  />
+                </div>
               </div>
             )}
           </For>

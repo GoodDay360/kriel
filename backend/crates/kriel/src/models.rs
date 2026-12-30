@@ -951,6 +951,7 @@ pub struct GameCreate {
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct GameUpdate {
+    pub name: Option<String>,
     pub memory_mb: Option<u32>,
     pub xms_mb: Option<u32>,
     pub custom_args: Option<String>,
@@ -975,6 +976,7 @@ pub struct GameModInfo {
     pub filename: String,
     pub icon_url: Option<String>,
     pub auto_update: bool,
+    pub enabled: Option<bool>,
     pub installed_at: i64,
     pub updated_at: i64,
     pub update_available: Option<String>,

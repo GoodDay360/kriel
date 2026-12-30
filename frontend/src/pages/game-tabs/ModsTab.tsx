@@ -49,6 +49,7 @@ function ModIcon(props: { url?: string | null; title: string }): any {
 
 export function GameModsTab(props: { game: GameServerDetail }): any {
   const qc = useQueryClient();
+  const isEasyHorizon = () => props.game.loader === "easy-horizon";
   const [query, setQuery] = createSignal("");
   const [debounced, setDebounced] = createSignal("");
   const [includeAll, setIncludeAll] = createSignal(false);
@@ -94,19 +95,29 @@ export function GameModsTab(props: { game: GameServerDetail }): any {
     queryKey: ["mod-search", props.game.id, debounced(), includeAll()],
     queryFn: () => searchGameMods(props.game.id, debounced(), 20, includeAll()),
     staleTime: 30_000,
+    enabled: !isEasyHorizon(),
   }));
 
   const uploadLocalMod = async (file: File | null) => {
     if (!file) return;
-    if (!file.name.toLowerCase().endsWith(".jar")) {
-      toast.error("Mod must be a .jar file", "Choose a Minecraft mod jar.");
+    const extension = isEasyHorizon() ? ".hmod" : ".jar";
+    if (!file.name.toLowerCase().endsWith(extension)) {
+      toast.error(
+        isEasyHorizon() ? "Mod must be a .hmod file" : "Mod must be a .jar file",
+        isEasyHorizon() ? "Choose a Horizon mod package." : "Choose a Minecraft mod jar.",
+      );
       if (modFileInput) modFileInput.value = "";
       return;
     }
     setUploadingMod(true);
     try {
       const info = await uploadGameMod(props.game.id, file);
-      afterModChange(`${info.title} uploaded`, "Restart the server to load the mod.");
+      afterModChange(
+        `${info.title} installed`,
+        isEasyHorizon()
+          ? "Enabled in horizon-mods.txt. Restart the server to load it."
+          : "Restart the server to load the mod.",
+      );
     } catch (err) {
       toastError(err, "Could not upload mod");
     } finally {
@@ -205,7 +216,9 @@ export function GameModsTab(props: { game: GameServerDetail }): any {
   const confirmRemove = async (m: GameModInfo) => {
     const ok = await confirmDialog({
       title: `Remove ${m.title}?`,
-      description: `This deletes ${m.filename} from the mods folder.`,
+      description: isEasyHorizon()
+        ? `This deletes ${m.filename} from horizon-mods/ and removes it from horizon-mods.txt.`
+        : `This deletes ${m.filename} from the mods folder.`,
       confirmLabel: "Remove mod",
       danger: true,
     });
@@ -228,26 +241,28 @@ export function GameModsTab(props: { game: GameServerDetail }): any {
             <input
               ref={modFileInput}
               type="file"
-              accept=".jar,application/java-archive"
+              accept={isEasyHorizon() ? ".hmod" : ".jar,application/java-archive"}
               class="sr-only"
               onChange={(e) => void uploadLocalMod(e.currentTarget.files?.[0] ?? null)}
             />
             <Button size="sm" variant="ghost" icon="upload" loading={uploadingMod()} disabled={uploadingMod()} onClick={() => modFileInput?.click()}>
-              Upload .jar
+              Upload {isEasyHorizon() ? ".hmod" : ".jar"}
             </Button>
-            <Button size="sm" variant="ghost" icon="refresh" loading={checkingUpdates()} disabled={checkingUpdates()} onClick={() => void checkUpdates()}>
-              Check updates
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              icon="download"
-              loading={updateAllMut.isPending}
-              disabled={updateAllMut.isPending || mods().length === 0}
-              onClick={() => updateAllMut.mutate()}
-            >
-              Update all
-            </Button>
+            <Show when={!isEasyHorizon()}>
+              <Button size="sm" variant="ghost" icon="refresh" loading={checkingUpdates()} disabled={checkingUpdates()} onClick={() => void checkUpdates()}>
+                Check updates
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                icon="download"
+                loading={updateAllMut.isPending}
+                disabled={updateAllMut.isPending || mods().length === 0}
+                onClick={() => updateAllMut.mutate()}
+              >
+                Update all
+              </Button>
+            </Show>
           </div>
         </div>
         <div class="p-3 flex flex-col gap-2">
@@ -259,7 +274,11 @@ export function GameModsTab(props: { game: GameServerDetail }): any {
             <ErrorBox message={errorMessage(modsQuery.error)} onRetry={() => void modsQuery.refetch()} />
           </Show>
           <Show when={modsQuery.data && mods().length === 0}>
-            <div class="hint py-4 text-center">No mods installed yet. Search Modrinth below to install mods.</div>
+            <div class="hint py-4 text-center">
+              {isEasyHorizon()
+                ? "No mods installed yet. Upload a .hmod package to install one."
+                : "No mods installed yet. Search Modrinth below to install mods."}
+            </div>
           </Show>
           <For each={mods()}>
             {(m) => (
@@ -269,6 +288,9 @@ export function GameModsTab(props: { game: GameServerDetail }): any {
                   <div class="flex flex-wrap items-center gap-2">
                     <span class="font-semibold text-[13.5px] truncate">{m.title}</span>
                     <Badge>{m.version_number || "installed"}</Badge>
+                    <Show when={isEasyHorizon() && m.enabled !== null}>
+                      <Badge tone={m.enabled === false ? "yellow" : "green"}>{m.enabled === false ? "disabled" : "enabled"}</Badge>
+                    </Show>
                     <Show when={m.update_available}>
                       <Badge tone="yellow">update {m.update_available}</Badge>
                     </Show>
@@ -302,89 +324,101 @@ export function GameModsTab(props: { game: GameServerDetail }): any {
             )}
           </For>
           <div class="hint text-[11.5px]">
-            Changes replace files in <code class="mono">mods/</code>. Restart the server to load them. Kriel checks enabled mods for updates every 30 minutes while the server is installed.
+            <Show
+              when={isEasyHorizon()}
+              fallback={
+                <>
+                  Changes replace files in <code class="mono">mods/</code>. Restart the server to load them. Kriel checks enabled mods for updates every 30 minutes while the server is installed.
+                </>
+              }
+            >
+              Uploads go into <code class="mono">horizon-mods/</code> as <code class="mono">&lt;id&gt;.hmod</code> and are enabled with{" "}
+              <code class="mono">mod.&lt;id&gt;:true</code> in <code class="mono">horizon-mods.txt</code>. Restart the server to load them.
+            </Show>
           </div>
         </div>
       </Card>
 
-      <Card>
-        <div class="card-header">
-          <div class="card-title">
-            <Icon name="search" size={15} /> Find mods on Modrinth
-          </div>
-          <div class="flex items-center gap-2">
-            <Toggle checked={includeAll()} onChange={setIncludeAll} label="Show all (include client-only)" ariaLabel="Show all mods including client-only" />
-          </div>
-        </div>
-        <div class="p-3 flex flex-col gap-3">
-          <div class="flex flex-wrap gap-2">
-            <input
-              class="input flex-1 min-w-[220px]"
-              placeholder={`Search server-side Fabric mods for Minecraft ${props.game.mc_version}…`}
-              value={query()}
-              onInput={(e) => setQuery(e.currentTarget.value)}
-              aria-label="Search Modrinth mods"
-              autocomplete="off"
-            />
-          </div>
-          <div class="hint text-[11.5px]">
-            Results include server-side mods. Turn on “Show all” to include client-only mods. Filtered to Fabric and Minecraft {props.game.mc_version}.
-          </div>
-
-          <Show when={searchQuery.isPending}>
-            <div class="flex flex-col gap-2">
-              <Skeleton style={{ height: "68px" }} />
-              <Skeleton style={{ height: "68px" }} />
-              <Skeleton style={{ height: "68px" }} />
+      <Show when={!isEasyHorizon()}>
+        <Card>
+          <div class="card-header">
+            <div class="card-title">
+              <Icon name="search" size={15} /> Find mods on Modrinth
             </div>
-          </Show>
-          <Show when={searchQuery.isError}>
-            <ErrorBox message={errorMessage(searchQuery.error)} onRetry={() => void searchQuery.refetch()} />
-          </Show>
-          <Show when={searchQuery.data}>
-            <div class="flex flex-col gap-2">
-              <Show when={searchQuery.data!.results.length === 0}>
-                <EmptyState icon="search" title="No mods found" description="Try a different search term or enable “Show all” to include client-only mods." />
-              </Show>
-              <For each={searchQuery.data!.results}>
-                {(r: ModrinthSearchResult) => (
-                  <div class="rounded-xl p-3 flex flex-wrap items-start gap-3" style={{ background: "var(--bg)", border: "1px solid var(--border)" }}>
-                    <ModIcon url={r.icon_url} title={r.title} />
-                    <div class="min-w-0 flex-1">
-                      <div class="flex flex-wrap items-center gap-2">
-                        <span class="font-semibold text-[13.5px]">{r.title}</span>
-                        <span class="hint text-[11.5px]">by {r.author || "unknown"}</span>
-                        <span class="hint text-[11.5px]">· {formatNumber(r.downloads)} downloads</span>
+            <div class="flex items-center gap-2">
+              <Toggle checked={includeAll()} onChange={setIncludeAll} label="Show all (include client-only)" ariaLabel="Show all mods including client-only" />
+            </div>
+          </div>
+          <div class="p-3 flex flex-col gap-3">
+            <div class="flex flex-wrap gap-2">
+              <input
+                class="input flex-1 min-w-[220px]"
+                placeholder={`Search server-side Fabric mods for Minecraft ${props.game.mc_version}…`}
+                value={query()}
+                onInput={(e) => setQuery(e.currentTarget.value)}
+                aria-label="Search Modrinth mods"
+                autocomplete="off"
+              />
+            </div>
+            <div class="hint text-[11.5px]">
+              Results include server-side mods. Turn on “Show all” to include client-only mods. Filtered to Fabric and Minecraft {props.game.mc_version}.
+            </div>
+
+            <Show when={searchQuery.isPending}>
+              <div class="flex flex-col gap-2">
+                <Skeleton style={{ height: "68px" }} />
+                <Skeleton style={{ height: "68px" }} />
+                <Skeleton style={{ height: "68px" }} />
+              </div>
+            </Show>
+            <Show when={searchQuery.isError}>
+              <ErrorBox message={errorMessage(searchQuery.error)} onRetry={() => void searchQuery.refetch()} />
+            </Show>
+            <Show when={searchQuery.data}>
+              <div class="flex flex-col gap-2">
+                <Show when={searchQuery.data!.results.length === 0}>
+                  <EmptyState icon="search" title="No mods found" description="Try a different search term or enable “Show all” to include client-only mods." />
+                </Show>
+                <For each={searchQuery.data!.results}>
+                  {(r: ModrinthSearchResult) => (
+                    <div class="rounded-xl p-3 flex flex-wrap items-start gap-3" style={{ background: "var(--bg)", border: "1px solid var(--border)" }}>
+                      <ModIcon url={r.icon_url} title={r.title} />
+                      <div class="min-w-0 flex-1">
+                        <div class="flex flex-wrap items-center gap-2">
+                          <span class="font-semibold text-[13.5px]">{r.title}</span>
+                          <span class="hint text-[11.5px]">by {r.author || "unknown"}</span>
+                          <span class="hint text-[11.5px]">· {formatNumber(r.downloads)} downloads</span>
+                        </div>
+                        <div class="text-[12px] hint mt-1 line-clamp-2">{r.description}</div>
                       </div>
-                      <div class="text-[12px] hint mt-1 line-clamp-2">{r.description}</div>
-                    </div>
-                    <Show
-                      when={!installedIds().has(r.project_id)}
-                      fallback={<Badge tone="green">installed</Badge>}
-                    >
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        icon="download"
-                        loading={installingId() === r.project_id}
-                        disabled={installingId() != null || installMut.isPending}
-                        onClick={() => installMut.mutate(r.project_id)}
+                      <Show
+                        when={!installedIds().has(r.project_id)}
+                        fallback={<Badge tone="green">installed</Badge>}
                       >
-                        Install
-                      </Button>
-                    </Show>
-                  </div>
-                )}
-              </For>
-            </div>
-          </Show>
-          <Show when={installingId()}>
-            <div class="hint inline-flex items-center gap-1.5">
-              <span class="spinner" style={{ width: "12px", height: "12px" }} /> Downloading and verifying mod from Modrinth…
-            </div>
-          </Show>
-        </div>
-      </Card>
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          icon="download"
+                          loading={installingId() === r.project_id}
+                          disabled={installingId() != null || installMut.isPending}
+                          onClick={() => installMut.mutate(r.project_id)}
+                        >
+                          Install
+                        </Button>
+                      </Show>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </Show>
+            <Show when={installingId()}>
+              <div class="hint inline-flex items-center gap-1.5">
+                <span class="spinner" style={{ width: "12px", height: "12px" }} /> Downloading and verifying mod from Modrinth…
+              </div>
+            </Show>
+          </div>
+        </Card>
+      </Show>
     </div>
   );
 }
