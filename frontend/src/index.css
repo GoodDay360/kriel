@@ -322,19 +322,29 @@ button:disabled,
 }
 .card-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: 0.5rem 0.75rem;
   padding: 0.95rem 1.2rem;
   border-bottom: 1px solid var(--border);
+}
+.card-header > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.card-header > div:not(.card-title) {
+  flex-wrap: wrap;
 }
 .card-title {
   font-size: 13.5px;
   font-weight: 650;
   letter-spacing: 0.01em;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
+  min-width: 0;
 }
 .page-title {
   font-size: 1.55rem;
@@ -362,6 +372,7 @@ button:disabled,
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
+  max-width: 100%;
   padding: 2px 8px;
   border-radius: 999px;
   font-size: 11.5px;
@@ -468,6 +479,7 @@ button:disabled,
 .select,
 .textarea {
   width: 100%;
+  min-width: 0;
   background: var(--bg);
   color: var(--text);
   border: 1px solid var(--border);
@@ -795,6 +807,7 @@ button:disabled,
   font-size: 12.5px;
   line-height: 1.55;
   overflow: auto;
+  min-width: 0;
   border-radius: 10px;
   border: 1px solid var(--border);
   padding: 0.5rem 0;
@@ -1231,6 +1244,8 @@ button:disabled,
 
 .sr-only {
   position: absolute;
+  left: 0;
+  top: 0;
   width: 1px;
   height: 1px;
   padding: 0;
@@ -1239,6 +1254,70 @@ button:disabled,
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border-width: 0;
+}
+
+@media (max-width: 640px) {
+  .kv {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.15rem;
+  }
+  .kv dt {
+    margin-top: 0.7rem;
+  }
+  .kv dt:first-child {
+    margin-top: 0;
+  }
+  .kv dd {
+    margin-bottom: 0.15rem;
+  }
+  .tabs-list {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+  .table-wrap .table {
+    min-width: 600px;
+  }
+  .overflow-auto .table {
+    min-width: 420px;
+  }
+  .table.table-files {
+    min-width: 820px;
+  }
+  .log-line {
+    flex-wrap: wrap;
+    gap: 0.15rem 0.5rem;
+    padding: 0.35rem 0.65rem;
+  }
+  .log-ts,
+  .log-stream-tag {
+    font-size: 10.5px;
+  }
+  .log-stream-tag {
+    width: auto;
+  }
+  .log-text {
+    flex-basis: 100%;
+  }
+  .badge {
+    white-space: normal;
+  }
+  .btn:not(.btn-icon) {
+    white-space: normal;
+    height: auto;
+    min-height: 36px;
+    padding-top: 0.35rem;
+    padding-bottom: 0.35rem;
+    line-height: 1.25;
+    text-align: center;
+  }
+  .btn-sm:not(.btn-icon) {
+    min-height: 29px;
+    padding-top: 0.2rem;
+    padding-bottom: 0.2rem;
+  }
+  .dialog-content {
+    padding: 1rem;
+  }
 }
 
 .auth-shell {

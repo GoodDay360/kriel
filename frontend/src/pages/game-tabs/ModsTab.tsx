@@ -284,9 +284,9 @@ export function GameModsTab(props: { game: GameServerDetail }): any {
             {(m) => (
               <div class="rounded-xl p-3 flex flex-wrap items-center gap-3" style={{ background: "var(--bg)", border: "1px solid var(--border)" }}>
                 <ModIcon url={m.icon_url} title={m.title} />
-                <div class="min-w-0 flex-1">
+                <div class="min-w-[150px] flex-1">
                   <div class="flex flex-wrap items-center gap-2">
-                    <span class="font-semibold text-[13.5px] truncate">{m.title}</span>
+                    <span class="font-semibold text-[13.5px] break-words">{m.title}</span>
                     <Badge>{m.version_number || "installed"}</Badge>
                     <Show when={isEasyHorizon() && m.enabled !== null}>
                       <Badge tone={m.enabled === false ? "yellow" : "green"}>{m.enabled === false ? "disabled" : "enabled"}</Badge>
@@ -295,31 +295,36 @@ export function GameModsTab(props: { game: GameServerDetail }): any {
                       <Badge tone="yellow">update {m.update_available}</Badge>
                     </Show>
                   </div>
-                  <div class="mono text-[11.5px] hint truncate mt-0.5">{m.filename}</div>
+                  <div class="mono text-[11.5px] hint break-all mt-0.5">{m.filename}</div>
                 </div>
                 <Show when={!m.project_id.startsWith("local:")}>
-                  <label class="inline-flex items-center gap-1.5 text-[12px] cursor-pointer shrink-0" title="Include this mod when updating all / automatic updates">
-                    <input
-                      type="checkbox"
-                      class="checkbox"
-                      checked={m.auto_update}
-                      disabled={togglingId() === m.project_id}
-                      onChange={(e) => toggleAuto.mutate({ projectId: m.project_id, auto: e.currentTarget.checked })}
-                    />
-                    auto-update
-                  </label>
-                  <Button
-                    size="sm"
-                    variant={m.update_available ? "primary" : "ghost"}
-                    icon="download"
-                    loading={updatingOne() === m.project_id}
-                    disabled={updatingOne() != null || updateAllMut.isPending}
-                    onClick={() => void updateOne(m.project_id, m.title)}
-                  >
-                    Update
-                  </Button>
+                  <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                    <label class="inline-flex items-center gap-1.5 text-[12px] cursor-pointer shrink-0" title="Include this mod when updating all / automatic updates">
+                      <input
+                        type="checkbox"
+                        class="checkbox"
+                        checked={m.auto_update}
+                        disabled={togglingId() === m.project_id}
+                        onChange={(e) => toggleAuto.mutate({ projectId: m.project_id, auto: e.currentTarget.checked })}
+                      />
+                      auto-update
+                    </label>
+                    <Button
+                      size="sm"
+                      variant={m.update_available ? "primary" : "ghost"}
+                      icon="download"
+                      loading={updatingOne() === m.project_id}
+                      disabled={updatingOne() != null || updateAllMut.isPending}
+                      onClick={() => void updateOne(m.project_id, m.title)}
+                    >
+                      Update
+                    </Button>
+                    <Button size="sm" variant="ghost" icon="trash" aria-label={`Remove ${m.title}`} onClick={() => void confirmRemove(m)} disabled={deleteMut.isPending} />
+                  </div>
                 </Show>
-                <Button size="sm" variant="ghost" icon="trash" aria-label={`Remove ${m.title}`} onClick={() => void confirmRemove(m)} disabled={deleteMut.isPending} />
+                <Show when={m.project_id.startsWith("local:")}>
+                  <Button size="sm" variant="ghost" icon="trash" aria-label={`Remove ${m.title}`} onClick={() => void confirmRemove(m)} disabled={deleteMut.isPending} />
+                </Show>
               </div>
             )}
           </For>
@@ -383,7 +388,7 @@ export function GameModsTab(props: { game: GameServerDetail }): any {
                   {(r: ModrinthSearchResult) => (
                     <div class="rounded-xl p-3 flex flex-wrap items-start gap-3" style={{ background: "var(--bg)", border: "1px solid var(--border)" }}>
                       <ModIcon url={r.icon_url} title={r.title} />
-                      <div class="min-w-0 flex-1">
+                      <div class="min-w-[150px] flex-1">
                         <div class="flex flex-wrap items-center gap-2">
                           <span class="font-semibold text-[13.5px]">{r.title}</span>
                           <span class="hint text-[11.5px]">by {r.author || "unknown"}</span>

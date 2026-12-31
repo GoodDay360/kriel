@@ -222,7 +222,7 @@ export function GameBackupsTab(props: { game: GameServerDetail; onChanged: () =>
                 <span class="grid place-items-center w-9 h-9 rounded-lg shrink-0" style={{ background: "var(--accent-soft)", color: "var(--accent)" }}>
                   <Icon name="download" size={15} />
                 </span>
-                <div class="min-w-0 flex-1">
+                <div class="min-w-[150px] flex-1">
                   <div class="mono text-[12.5px] break-all">{f.filename}</div>
                   <div class="hint text-[11.5px]">
                     {formatBytes(f.size)} · {formatDateTime(f.created_at)}

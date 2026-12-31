@@ -170,8 +170,8 @@ export function OverviewTab(props: { app: AppDetail; onGoTab: (tab: AppTab) => v
                 </Show>
               </Row>
               <Row label="Data dir">
-                <span class="inline-flex items-center gap-1 min-w-0">
-                  <code class="mono text-[12px] truncate">{props.app.data_dir}</code>
+                <span class="inline-flex items-center gap-1 min-w-0 max-w-full">
+                  <code class="mono text-[12px] truncate min-w-0">{props.app.data_dir}</code>
                   <CopyButton value={props.app.data_dir} size="sm" />
                 </span>
                 <Show when={props.app.env_file_present}>

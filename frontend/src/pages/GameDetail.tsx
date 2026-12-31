@@ -241,7 +241,7 @@ export function GameDetailPage(props: { id: string }): any {
               <div class="flex flex-wrap items-start justify-between gap-3">
                 <div class="min-w-0">
                   <div class="flex flex-wrap items-center gap-2.5">
-                    <h1 class="page-title truncate">{detail().name}</h1>
+                    <h1 class="page-title break-words">{detail().name}</h1>
                     <Show when={detail().install_state === "installing"} fallback={<StateChip state={detail().runtime.state} />}>
                       <Badge tone="blue">
                         <span class="spinner" style={{ width: "11px", height: "11px" }} /> Installing

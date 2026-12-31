@@ -410,7 +410,7 @@ export function EnvEditor(props: { app: AppDetail }): any {
                   <For each={dataFileRows()}>
                     {(row) => (
                       <div class="flex flex-wrap items-center gap-2 text-[12.5px] rounded-lg px-2.5 py-1.5" style={{ background: "var(--surface0)", border: "1px solid var(--border)" }}>
-                        <span class="mono font-semibold">{row.key}</span>
+                        <span class="mono font-semibold min-w-0 break-all">{row.key}</span>
                         <span class="mono truncate flex-1 min-w-[80px]" style={{ color: "var(--text-muted)" }}>
                           {row.is_secret ? "••••••••" : row.value}
                         </span>

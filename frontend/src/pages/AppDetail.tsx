@@ -194,7 +194,7 @@ export function AppDetailPage(props: { id: string }): any {
               <div class="flex flex-wrap items-start justify-between gap-3">
                 <div class="min-w-0">
                   <div class="flex flex-wrap items-center gap-2.5">
-                    <h1 class="page-title truncate">{detail().name}</h1>
+                    <h1 class="page-title break-words">{detail().name}</h1>
                     <StateChip state={detail().runtime.state} />
                     <Show when={detail().desired_state === "stopped" && detail().runtime.state !== "stopped"}>
                       <span class="hint text-[12px]">stopping…</span>

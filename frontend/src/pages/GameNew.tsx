@@ -53,7 +53,7 @@ export function GameNewPage(): any {
                   <span class="font-black text-[15px]">MC</span>
                 </span>
                 <span class="min-w-0 flex-1">
-                  <span class="flex items-center gap-2">
+                  <span class="flex flex-wrap items-center gap-2">
                     <span class="font-semibold text-[15px]">{g.name}</span>
                     <span class="badge">Java Edition</span>
                     <Show when={g.available}>
@@ -65,7 +65,7 @@ export function GameNewPage(): any {
                     Automatic Java via {metaQuery.data?.java_provider} · {metaQuery.data?.platform}/{metaQuery.data?.arch}
                   </span>
                 </span>
-                <Icon name="chevron-right" size={16} class="mt-1" />
+                <Icon name="chevron-right" size={16} class="mt-1 shrink-0" />
               </button>
             )}
           </For>

@@ -88,12 +88,12 @@ export function GameLoaderPage(props: { game: string }): any {
               {(loader) => (
                 <button
                   type="button"
-                  class="text-left rounded-xl p-4 flex items-start gap-3.5"
+                  class="text-left rounded-xl p-3 sm:p-4 flex items-start gap-2.5 sm:gap-3.5"
                   style={{ background: "var(--bg)", border: "1.5px solid var(--border)", color: "var(--text)" }}
                   onClick={() => goInstall(loader.id)}
                 >
                   <span
-                    class="grid place-items-center w-11 h-11 rounded-xl shrink-0 font-black text-[14px]"
+                    class="grid place-items-center w-9 h-9 sm:w-11 sm:h-11 rounded-xl shrink-0 font-black text-[14px]"
                     style={{ background: "var(--accent-soft)", color: "var(--accent)", border: "1px solid var(--accent-border)" }}
                   >
                     {loader.letter}
@@ -107,7 +107,7 @@ export function GameLoaderPage(props: { game: string }): any {
                     </span>
                     <span class="block hint mt-1">{loader.description}</span>
                   </span>
-                  <Icon name="chevron-right" size={16} class="mt-1" />
+                  <Icon name="chevron-right" size={16} class="mt-1 shrink-0 hidden sm:block" />
                 </button>
               )}
             </For>

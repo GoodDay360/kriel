@@ -249,7 +249,7 @@ function AppCard(props: { app: AppSummary }): any {
         <div class="min-w-0">
           <Link
             href={`/apps/${encodeURIComponent(app().id)}`}
-            class="font-semibold text-[15px] tracking-tight block truncate"
+            class="font-semibold text-[15px] tracking-tight block break-words"
             onClick={(e) => e.stopPropagation()}
           >
             {app().name}
@@ -435,7 +435,7 @@ function GameCard(props: { game: GameServerSummary }): any {
         <div class="min-w-0">
           <Link
             href={`/games/${encodeURIComponent(g().id)}`}
-            class="font-semibold text-[15px] tracking-tight block truncate"
+            class="font-semibold text-[15px] tracking-tight block break-words"
             onClick={(e) => e.stopPropagation()}
           >
             {g().name}

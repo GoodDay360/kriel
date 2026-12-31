@@ -310,7 +310,7 @@ export function GameFilesTab(props: { gameId: string }): any {
         </Show>
         <Show when={listing()}>
           <div class="overflow-auto" style={{ "max-height": "58vh" }}>
-            <table class="table">
+            <table class="table table-files">
               <thead>
                 <tr>
                   <th>Name</th>

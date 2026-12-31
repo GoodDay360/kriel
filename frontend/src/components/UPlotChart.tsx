@@ -36,7 +36,7 @@ export function UPlotChart(props: UPlotChartProps): any {
 
   const build = () => {
     if (!container) return;
-    const width = Math.max(240, Math.floor(container.clientWidth) || 600);
+    const width = Math.max(180, Math.floor(container.clientWidth) || 600);
     const height = props.height ?? 220;
     const text = cssVar("--text-muted", "#a6adc8");
     const faint = cssVar("--text-faint", "#6c7086");
@@ -127,7 +127,7 @@ export function UPlotChart(props: UPlotChartProps): any {
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => {
         if (!chart || !container) return;
-        const w = Math.max(240, Math.floor(container.clientWidth));
+        const w = Math.max(180, Math.floor(container.clientWidth));
         if (w > 0 && Math.abs(chart.width - w) > 2) chart.setSize({ width: w, height: props.height ?? 220 });
       });
     });
