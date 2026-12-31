@@ -61,6 +61,19 @@ fn free_range(len: u16) -> u16 {
     panic!("could not find a free contiguous port range of {len} ports");
 }
 
+/// Find a free contiguous range of `len` ports that does not overlap an existing range.
+fn free_range_outside(len: u16, avoid_start: u16, avoid_len: u16) -> u16 {
+    let avoid_end = avoid_start + avoid_len - 1;
+    for _ in 0..400 {
+        let start = free_range(len);
+        let end = start + len - 1;
+        if end < avoid_start || start > avoid_end {
+            return start;
+        }
+    }
+    panic!("could not find a free contiguous port range of {len} ports outside {avoid_start}-{avoid_end}");
+}
+
 async fn read_sse_until(resp: &mut reqwest::Response, needle: &str, timeout: Duration) -> String {
     let deadline = Instant::now() + timeout;
     let mut buf = String::new();
@@ -176,7 +189,7 @@ impl TestServer {
         let int_len = 120;
         let public_start = free_range(pub_len);
         let public_range = (public_start, public_start + pub_len - 1);
-        let internal_start = free_range(int_len);
+        let internal_start = free_range_outside(int_len, public_start, pub_len);
         let internal_range = (internal_start, internal_start + int_len - 1);
         let dashboard = free_port();
         Self::spawn_in(dir, dashboard, public_range, internal_range, extra, login).await
@@ -1372,7 +1385,7 @@ async fn cli_systemd_import_and_allowed_roots_file_browser() {
     let pub_len = 20;
     let public_start = free_range(pub_len);
     let public_range = (public_start, public_start + pub_len - 1);
-    let internal_start = free_range(80);
+    let internal_start = free_range_outside(80, public_start, pub_len);
     let internal_range = (internal_start, internal_start + 79);
     let dashboard = free_port();
     let root_path = dir.path().to_path_buf();
