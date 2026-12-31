@@ -1546,7 +1546,7 @@ pub async fn start_horizon_update(
 
 async fn run_horizon_update(state: Arc<ServerState>, app_id: String, actor: String, target_version: Option<String>) {
     let started_at = horizon_update_status(&app_id).map(|s| s.started_at).unwrap_or_else(now_ms);
-    let result = run_horizon_update_inner(&state, &app_id, target_version).await;
+    let result = run_horizon_update_inner(&state, &app_id, &actor, target_version).await;
     let now = now_ms();
     let (state_name, message) = match result {
         Ok(msg) => {
@@ -1576,7 +1576,23 @@ async fn run_horizon_update(state: Arc<ServerState>, app_id: String, actor: Stri
     }
 }
 
-async fn run_horizon_update_inner(state: &Arc<ServerState>, app_id: &str, target_version: Option<String>) -> Result<String, ApiError> {
+fn restore_easy_horizon_version_file(path: &Path, original: &Option<Option<Vec<u8>>>) -> Result<(), ApiError> {
+    match original {
+        Some(Some(bytes)) => fs::write(path, bytes).map_err(|e| ApiError::internal(format!("cannot restore Easy Horizon version file: {e}"))),
+        Some(None) => {
+            let _ = fs::remove_file(path);
+            Ok(())
+        }
+        None => Ok(()),
+    }
+}
+
+async fn run_horizon_update_inner(
+    state: &Arc<ServerState>,
+    app_id: &str,
+    actor: &str,
+    target_version: Option<String>,
+) -> Result<String, ApiError> {
     let game = state.db.get_game(app_id)?.ok_or_else(|| ApiError::not_found("game server not found"))?;
     let app = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("game server app not found"))?;
     let server_dir = PathBuf::from(&game.server_dir);
@@ -1584,18 +1600,30 @@ async fn run_horizon_update_inner(state: &Arc<ServerState>, app_id: &str, target
     let was_running = app.desired_state == DesiredState::Running
         || matches!(live.state, AppState::Starting | AppState::Running | AppState::Healthy | AppState::Unhealthy);
     if was_running {
+        log_line(state, app_id, format!("Stopping {} automatically before the Easy Horizon update...", app.name));
         state.manager.stop_app(app_id).await?;
     }
     if state.db.get_app(app_id)?.is_none() {
         return Err(ApiError::not_found("game server was deleted during update"));
     }
     let target_label = target_version.as_deref().unwrap_or(&game.mc_version);
-    if target_version.as_deref().map(|v| v != game.mc_version).unwrap_or(false) {
+    let changing_version = target_version.as_deref().map(|v| v != game.mc_version).unwrap_or(false);
+    let is_downgrade = target_version
+        .as_deref()
+        .map(|target| {
+            let from = easy_horizon_version_key(&game.mc_version);
+            let to = easy_horizon_version_key(target);
+            !from.is_empty() && !to.is_empty() && to < from
+        })
+        .unwrap_or(false);
+    if changing_version {
         log_line(
             state,
             app_id,
             format!(
-                "Updating Easy Horizon Server to Minecraft {} (backs up worlds, installs the release and rebuilds game files)...",
+                "{} Easy Horizon Server from Minecraft {} to {} (backs up worlds, installs the release and rebuilds game files)...",
+                if is_downgrade { "Downgrading" } else { "Updating" },
+                game.mc_version,
                 target_label
             ),
         );
@@ -1611,6 +1639,24 @@ async fn run_horizon_update_inner(state: &Arc<ServerState>, app_id: &str, target
     }
     log_line(state, app_id, "Downloading Easy Horizon Server launcher...");
     let script = download_easy_horizon_script(&server_dir).await?;
+    let version_file = easy_horizon_data_dir(&server_dir).join("minecraft-version");
+    let mut original_version_file: Option<Option<Vec<u8>>> = None;
+    if is_downgrade {
+        let target = target_version.as_deref().unwrap_or(target_label);
+        log_line(state, app_id, format!("Backing up worlds before downgrading to Minecraft {target}..."));
+        let backup = crate::game_backup::run(state.clone(), app_id, actor, false).await?;
+        log_line(
+            state,
+            app_id,
+            format!("Backup created in {} ({} files).", backup.dir, backup.files.len()),
+        );
+        original_version_file = Some(fs::read(&version_file).ok());
+        if let Some(parent) = version_file.parent() {
+            fs::create_dir_all(parent).map_err(|e| ApiError::internal(format!("cannot prepare Easy Horizon data folder: {e}")))?;
+        }
+        fs::write(&version_file, format!("{target}\n"))
+            .map_err(|e| ApiError::internal(format!("cannot prepare Easy Horizon downgrade: {e}")))?;
+    }
     let mut cmd = tokio::process::Command::new("bash");
     cmd.arg(&script)
         .arg("update")
@@ -1626,7 +1672,7 @@ async fn run_horizon_update_inner(state: &Arc<ServerState>, app_id: &str, target
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let output = run_install_command(
+    let output = match run_install_command(
         state,
         app_id,
         &mut cmd,
@@ -1634,9 +1680,17 @@ async fn run_horizon_update_inner(state: &Arc<ServerState>, app_id: &str, target
         "Easy Horizon update",
         "Easy Horizon update with bash (install bash, curl, tar and sha256sum)",
     )
-    .await?;
+    .await
+    {
+        Ok(o) => o,
+        Err(e) => {
+            restore_easy_horizon_version_file(&version_file, &original_version_file)?;
+            return Err(e);
+        }
+    };
     log_command_output(state, app_id, "easy-horizon-update", &output);
     if !output.status.success() {
+        restore_easy_horizon_version_file(&version_file, &original_version_file)?;
         return Err(ApiError::internal(format!("Easy Horizon update exited with {}", exit_code_label(&output))));
     }
     if state.db.get_app(app_id)?.is_none() {

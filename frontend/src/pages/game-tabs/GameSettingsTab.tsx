@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from "solid-js";
+import { createEffect, createSignal, For, Show } from "solid-js";
 import { createMutation, createQuery, useQueryClient } from "@tanstack/solid-query";
 import { deleteGame, getEasyHorizonVersions, getMcLoaders, getMcVersions, updateGame, updateHorizonServer } from "../../lib/endpoints";
 import type { GameServerDetail } from "../../lib/types";
@@ -16,6 +16,8 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
   const [serverName, setServerName] = createSignal(props.game.name);
   const [nameError, setNameError] = createSignal<string | null>(null);
   const [mcVersion, setMcVersion] = createSignal(props.game.mc_version);
+  const [targetHorizonVersion, setTargetHorizonVersion] = createSignal(props.game.mc_version);
+  createEffect(() => setTargetHorizonVersion(props.game.mc_version));
   const [loaderVersion, setLoaderVersion] = createSignal(props.game.loader_version ?? "");
   const versionsQ = createQuery(() => ({
     queryKey: ["mc-versions"],
@@ -74,8 +76,7 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
         public_port: Number(publicPort()),
         internal_port: Number(internalPort()),
         motd: motd().trim() || "A Minecraft Server",
-        mc_version: mcVersion(),
-        ...(isEasyHorizon() ? {} : { loader_version: loaderVersion() }),
+        ...(isEasyHorizon() ? {} : { mc_version: mcVersion(), loader_version: loaderVersion() }),
       };
       return updateGame(props.game.id, payload);
     },
@@ -114,25 +115,31 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
     return "default" as const;
   };
   const updateHorizonMut = createMutation(() => ({
-    mutationFn: () => updateHorizonServer(props.game.id),
+    mutationFn: (version?: string) => updateHorizonServer(props.game.id, version),
     onSuccess: (detail) => {
       qc.setQueryData(["game", props.game.id], detail);
       void qc.invalidateQueries({ queryKey: ["games"] });
-      toast.success("Easy Horizon update started", "The server stops during the update and restarts when it finishes.");
+      toast.success(
+        "Easy Horizon update started",
+        detail.horizon_update?.message ?? "The server stops automatically if running and starts again when the update finishes.",
+      );
       props.onChanged();
     },
     onError: (err) => toastError(err, "Could not update Easy Horizon Server"),
   }));
 
   const confirmHorizonUpdate = async () => {
+    const target = targetHorizonVersion();
+    const same = target === props.game.mc_version;
     const ok = await confirmDialog({
-      title: "Update Easy Horizon Server?",
-      description:
-        "Kriel stops the server, runs ./easy-server update to download the newest patch for this Minecraft version and rebuild its game files, then starts the server again if it was running. This can take a few minutes. To move to another Minecraft version, change it in Server settings.",
-      confirmLabel: "Update server",
+      title: same ? "Update Easy Horizon Server?" : `Switch Easy Horizon to Minecraft ${target}?`,
+      description: same
+        ? `Kriel automatically stops the server if it is running, downloads the newest patch for Minecraft ${props.game.mc_version}, rebuilds its game files, then starts it again. This can take a few minutes.`
+        : `Kriel automatically stops the server if it is running, backs up worlds, installs the Easy Horizon release for Minecraft ${target} and rebuilds its game files, then starts the server again. Downgrades can be incompatible with newer world data; the backup is kept.`,
+      confirmLabel: same ? "Update server" : "Switch version",
       danger: true,
     });
-    if (ok) updateHorizonMut.mutate();
+    if (ok) updateHorizonMut.mutate(same ? undefined : target);
   };
 
   const deleteMut = createMutation(() => ({
@@ -244,37 +251,7 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
                 onInput={(e) => setServerName(e.currentTarget.value)}
               />
             </Field>
-            <Show
-              when={!isEasyHorizon()}
-              fallback={
-                <Field
-                  label="Minecraft version"
-                  for="gs-mc-version"
-                  hint={
-                    easyVersionsQ.isError
-                      ? "Could not load Easy Horizon versions; the current version stays selected."
-                      : "Switch Minecraft versions from the Easy Horizon releases. On save Kriel stops the server, backs up worlds, installs the new version and starts it again. Downgrades are refused."
-                  }
-                >
-                  <select
-                    id="gs-mc-version"
-                    class="select"
-                    value={mcVersion()}
-                    onChange={(e) => setMcVersion(e.currentTarget.value)}
-                  >
-                    <For each={easyVersionOptions()}>
-                      {(v) => (
-                        <option value={v.version}>
-                          {v.version} · {v.latest_release}
-                          {v.version === props.game.mc_version ? " (current)" : ""}
-                          {v.version === easyVersionsQ.data?.recommended && v.version !== props.game.mc_version ? " (latest)" : ""}
-                        </option>
-                      )}
-                    </For>
-                  </select>
-                </Field>
-              }
-            >
+            <Show when={!isEasyHorizon()}>
               <Field
                 label="Minecraft version"
                 for="gs-mc-version"
@@ -412,11 +389,12 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
             <code class="mono text-[11.5px] break-all">{launchPreview()}</code>
           </div>
           <Show when={isEasyHorizon()}>
-            <div class="rounded-xl p-3 flex flex-col gap-3" style={{ background: "var(--bg)", border: "1px solid var(--border)" }}>
+            <div class="rounded-xl p-4 flex flex-col gap-3" style={{ background: "var(--bg)", border: "1px solid var(--border)" }}>
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="min-w-0">
                   <div class="font-semibold text-[13px] flex flex-wrap items-center gap-2">
-                    <Icon name="refresh" size={14} /> Easy Horizon Server update
+                    <Icon name="layers" size={14} /> Easy Horizon Server version
+                    <Badge tone="accent">Minecraft {props.game.mc_version}</Badge>
                     <Show when={horizonStatus()}>
                       <Badge tone={horizonTone()}>
                         {horizonStatus()!.state === "running"
@@ -430,20 +408,54 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
                     </Show>
                   </div>
                   <div class="hint mt-0.5">
-                    Runs <code class="mono">./easy-server update</code> to download the newest patch for this Minecraft version and
-                    rebuild its game files. The server stops first and starts again automatically if it was running. Change the
-                    Minecraft version in Server settings to move to another version.
+                    Update to the newest patch for this Minecraft version, or switch to another published version, including
+                    downgrades. Kriel stops the server automatically if it is running, backs up worlds before switching versions,
+                    installs the matching Easy Horizon release and starts the server again.
                   </div>
                 </div>
+              </div>
+              <div class="flex flex-wrap items-end gap-2.5">
+                <Field
+                  label="Minecraft version"
+                  for="gs-horizon-version"
+                  class="flex-1 min-w-[220px]"
+                  hint={
+                    easyVersionsQ.isError
+                      ? "Could not load Easy Horizon versions; the current version stays available."
+                      : "Published Easy Horizon versions from GitHub releases, newest first."
+                  }
+                >
+                  <select
+                    id="gs-horizon-version"
+                    class="select"
+                    value={targetHorizonVersion()}
+                    disabled={easyVersionsQ.isPending || horizonRunning() || !can("can_manage_services")}
+                    onChange={(e) => setTargetHorizonVersion(e.currentTarget.value)}
+                  >
+                    <For each={easyVersionOptions()}>
+                      {(v) => (
+                        <option value={v.version}>
+                          {v.version} · {v.latest_release}
+                          {v.version === props.game.mc_version ? " (current)" : ""}
+                          {v.version === easyVersionsQ.data?.recommended && v.version !== props.game.mc_version ? " (latest)" : ""}
+                        </option>
+                      )}
+                    </For>
+                  </select>
+                </Field>
                 <Show when={can("can_manage_services")}>
                   <Button
-                    variant="soft"
+                    variant="primary"
                     icon="download"
                     loading={updateHorizonMut.isPending || horizonRunning()}
                     disabled={updateHorizonMut.isPending || horizonRunning()}
                     onClick={() => void confirmHorizonUpdate()}
                   >
-                    {horizonRunning() ? "Updating Easy Horizon..." : "Update Easy Horizon Server"}
+                    {horizonRunning()
+                      ? "Updating Easy Horizon..."
+                      : targetHorizonVersion() === props.game.mc_version
+                        ? "Update Easy Horizon Server"
+                        : `Switch to Minecraft ${targetHorizonVersion()}`}
                   </Button>
                 </Show>
               </div>
