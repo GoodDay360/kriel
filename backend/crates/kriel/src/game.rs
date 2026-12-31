@@ -32,7 +32,7 @@ const EASY_HORIZON_SCRIPT_MAX: u64 = 2 * 1024 * 1024;
 const EASY_HORIZON_DATA_DIR: &str = "easy-server-data";
 const EASY_HORIZON_LEGACY_DATA_DIR: &str = "horizon-server-data";
 const EASY_HORIZON_RELEASES_URL: &str = "https://api.github.com/repos/GoodDay360/easy-horizon-server/releases?per_page=100";
-const EASY_HORIZON_VERSIONS_TTL_MS: i64 = 5 * 60 * 1000;
+const EASY_HORIZON_VERSIONS_TTL_MS: i64 = 5 * 60 * 60 * 1000;
 const EASY_HORIZON_INSTALL_TIMEOUT_SECS: u64 = 30 * 60;
 const MAX_JAVA_DOWNLOAD: u64 = 768 * 1024 * 1024;
 const FABRIC_INSTALL_TIMEOUT_SECS: u64 = 15 * 60;
@@ -680,9 +680,11 @@ fn parse_easy_horizon_releases(value: &Value) -> EasyHorizonVersionsResponse {
     EasyHorizonVersionsResponse { versions, recommended }
 }
 
-pub async fn easy_horizon_versions() -> Result<EasyHorizonVersionsResponse, ApiError> {
+pub async fn easy_horizon_versions(force_refresh: bool) -> Result<EasyHorizonVersionsResponse, ApiError> {
     let now = now_ms();
-    if let Ok(guard) = EASY_HORIZON_VERSIONS_CACHE.lock() {
+    if force_refresh {
+        clear_easy_horizon_versions_cache();
+    } else if let Ok(guard) = EASY_HORIZON_VERSIONS_CACHE.lock() {
         if let Some((at, cached)) = guard.as_ref() {
             if now - *at < EASY_HORIZON_VERSIONS_TTL_MS {
                 return Ok(cached.clone());
@@ -1522,7 +1524,7 @@ pub async fn start_horizon_update(
     let target_version = match target_version.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
         Some(v) => {
             let v = validate_mc_version(v)?;
-            let available = easy_horizon_versions().await?;
+            let available = easy_horizon_versions(false).await?;
             if !available.versions.iter().any(|item| item.version == v) {
                 let list: Vec<&str> = available.versions.iter().map(|item| item.version.as_str()).collect();
                 return Err(ApiError::validation(format!(
@@ -1785,7 +1787,7 @@ pub async fn create(state: &Arc<ServerState>, req: GameCreate, actor: &str) -> R
                 std::env::consts::ARCH
             )));
         }
-        let available = easy_horizon_versions().await?;
+        let available = easy_horizon_versions(false).await?;
         if !available.versions.iter().any(|item| item.version == mc_version) {
             let list: Vec<&str> = available.versions.iter().map(|item| item.version.as_str()).collect();
             return Err(ApiError::validation(format!(
@@ -1962,7 +1964,7 @@ pub async fn update(state: &Arc<ServerState>, app_id: &str, upd: GameUpdate, act
             if horizon_update_status(app_id).map(|s| s.state == "running").unwrap_or(false) {
                 return Err(ApiError::conflict("an Easy Horizon Server update is already running"));
             }
-            let available = easy_horizon_versions().await?;
+            let available = easy_horizon_versions(false).await?;
             if !available.versions.iter().any(|item| item.version == target_mc) {
                 let list: Vec<&str> = available.versions.iter().map(|item| item.version.as_str()).collect();
                 return Err(ApiError::validation(format!(

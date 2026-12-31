@@ -158,8 +158,8 @@ export const getGameMeta = () => api.get<GameMeta>("/api/games/meta");
 export const getMcVersions = () => api.get<McVersionsResponse>("/api/games/minecraft/versions");
 export const getMcLoaders = (version: string) =>
   api.get<LoaderVersionsResponse>(`/api/games/minecraft/versions/${encodeURIComponent(version)}/loaders`);
-export const getEasyHorizonVersions = () =>
-  api.get<EasyHorizonVersionsResponse>("/api/games/easy-horizon/versions");
+export const getEasyHorizonVersions = (refresh = false) =>
+  api.get<EasyHorizonVersionsResponse>(`/api/games/easy-horizon/versions${refresh ? "?refresh=1" : ""}`);
 export const getGames = () => api.get<GameServerSummary[]>("/api/games");
 export const getGame = (id: string) => api.get<GameServerDetail>(`/api/games/${encodeURIComponent(id)}`);
 export const createGame = (body: GameCreate) => api.post<GameServerDetail>("/api/games", body);

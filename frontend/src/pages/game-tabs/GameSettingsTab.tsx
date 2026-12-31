@@ -27,9 +27,17 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
   }));
   const easyVersionsQ = createQuery(() => ({
     queryKey: ["easy-horizon-versions"],
-    queryFn: getEasyHorizonVersions,
-    staleTime: 300_000,
+    queryFn: () => getEasyHorizonVersions(false),
+    staleTime: 18_000_000,
     enabled: isEasyHorizon(),
+  }));
+  const refreshVersionsMut = createMutation(() => ({
+    mutationFn: () => getEasyHorizonVersions(true),
+    onSuccess: (data) => {
+      qc.setQueryData(["easy-horizon-versions"], data);
+      toast.success("Easy Horizon versions refreshed", "Fetched the latest releases from GitHub.");
+    },
+    onError: (err) => toastError(err, "Could not refresh Easy Horizon versions"),
   }));
   const loadersQ = createQuery(() => ({
     queryKey: ["mc-loaders", mcVersion()],
@@ -435,7 +443,7 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
                   hint={
                     easyVersionsQ.isError
                       ? "Could not load Easy Horizon versions; the current version stays available."
-                      : "Published Easy Horizon versions from GitHub releases, newest first."
+                      : "Published Easy Horizon versions from GitHub releases, newest first. Cached for 5 hours; use Refresh versions to fetch now."
                   }
                 >
                   <select
@@ -471,6 +479,16 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
                         : `Switch to Minecraft ${targetHorizonVersion()}`}
                   </Button>
                 </Show>
+                <Button
+                  variant="ghost"
+                  icon="refresh"
+                  loading={refreshVersionsMut.isPending}
+                  disabled={refreshVersionsMut.isPending}
+                  onClick={() => refreshVersionsMut.mutate()}
+                  title="Fetch the latest Easy Horizon releases from GitHub and refresh the cache"
+                >
+                  Refresh versions
+                </Button>
               </div>
               <Show when={horizonStatus()?.message}>
                 <div

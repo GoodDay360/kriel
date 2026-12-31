@@ -1,5 +1,5 @@
 import { createSignal, For, onCleanup, Show } from "solid-js";
-import { createQuery, useQueryClient } from "@tanstack/solid-query";
+import { createMutation, createQuery, useQueryClient } from "@tanstack/solid-query";
 import { createGame, getEasyHorizonVersions, getGameMeta, getMcVersions } from "../lib/endpoints";
 import { errorMessage } from "../lib/api";
 import { navigate } from "../lib/location";
@@ -24,9 +24,17 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
   }));
   const easyVersionsQ = createQuery(() => ({
     queryKey: ["easy-horizon-versions"],
-    queryFn: getEasyHorizonVersions,
-    staleTime: 300000,
+    queryFn: () => getEasyHorizonVersions(false),
+    staleTime: 18_000_000,
     enabled: isEasyHorizon(),
+  }));
+  const refreshEasyVersionsMut = createMutation(() => ({
+    mutationFn: () => getEasyHorizonVersions(true),
+    onSuccess: (data) => {
+      qc.setQueryData(["easy-horizon-versions"], data);
+      toast.success("Easy Horizon versions refreshed", "Fetched the latest releases from GitHub.");
+    },
+    onError: (err) => toastError(err, "Could not refresh Easy Horizon versions"),
   }));
 
   const [name, setName] = createSignal("");
@@ -182,25 +190,35 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
                   for="g-version"
                   required
                   error={touched() ? errors().version ?? null : null}
-                  hint="Minecraft versions with a published Easy Horizon Server release."
+                  hint="Minecraft versions with a published Easy Horizon Server release. Cached for 5 hours."
                 >
-                  <select
-                    id="g-version"
-                    class="select"
-                    value={effectiveVersion()}
-                    disabled={easyVersionsQ.isPending || easyVersions().length === 0}
-                    onChange={(e) => setMcVersion(e.currentTarget.value)}
-                  >
-                    <Show when={easyVersions().length === 0}>
-                      <option value="">{easyVersionsQ.isPending ? "Loading versions…" : "No versions available"}</option>
-                    </Show>
-                    {easyVersions().map((v) => (
-                      <option value={v.version}>
-                        {v.version} · {v.latest_release}
-                        {v.version === easyVersionsQ.data?.recommended ? " (latest)" : ""}
-                      </option>
-                    ))}
-                  </select>
+                  <div class="flex gap-2">
+                    <select
+                      id="g-version"
+                      class="select flex-1 min-w-0"
+                      value={effectiveVersion()}
+                      disabled={easyVersionsQ.isPending || easyVersions().length === 0}
+                      onChange={(e) => setMcVersion(e.currentTarget.value)}
+                    >
+                      <Show when={easyVersions().length === 0}>
+                        <option value="">{easyVersionsQ.isPending ? "Loading versions…" : "No versions available"}</option>
+                      </Show>
+                      {easyVersions().map((v) => (
+                        <option value={v.version}>
+                          {v.version} · {v.latest_release}
+                          {v.version === easyVersionsQ.data?.recommended ? " (latest)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      variant="ghost"
+                      icon="refresh"
+                      loading={refreshEasyVersionsMut.isPending}
+                      disabled={refreshEasyVersionsMut.isPending}
+                      onClick={() => refreshEasyVersionsMut.mutate()}
+                      title="Fetch the latest Easy Horizon releases from GitHub and refresh the cache"
+                    />
+                  </div>
                 </Field>
               }
             >

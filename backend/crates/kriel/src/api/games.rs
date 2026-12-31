@@ -60,6 +60,11 @@ pub struct HorizonUpdateRequest {
     pub version: Option<String>,
 }
 
+#[derive(Deserialize, Default)]
+pub struct EasyHorizonVersionsQuery {
+    pub refresh: Option<String>,
+}
+
 pub fn routes() -> Router<Arc<ServerState>> {
     Router::new()
         .route("/games/meta", get(game_meta))
@@ -108,9 +113,14 @@ async fn mc_loaders(State(_state): State<Arc<ServerState>>, Path(version): Path<
     Ok(Json(game::loader_versions(&version).await?))
 }
 
-async fn easy_horizon_versions(State(_state): State<Arc<ServerState>>, auth: AuthCtx) -> Result<Json<EasyHorizonVersionsResponse>, ApiError> {
+async fn easy_horizon_versions(
+    State(_state): State<Arc<ServerState>>,
+    Query(q): Query<EasyHorizonVersionsQuery>,
+    auth: AuthCtx,
+) -> Result<Json<EasyHorizonVersionsResponse>, ApiError> {
     require_admin(&auth)?;
-    Ok(Json(game::easy_horizon_versions().await?))
+    let refresh = matches!(q.refresh.as_deref().map(str::trim), Some("1" | "true" | "yes"));
+    Ok(Json(game::easy_horizon_versions(refresh).await?))
 }
 
 async fn list_games(State(state): State<Arc<ServerState>>, auth: AuthCtx) -> Result<Json<Vec<GameServerSummary>>, ApiError> {
