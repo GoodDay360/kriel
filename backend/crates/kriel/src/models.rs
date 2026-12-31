@@ -1075,6 +1075,7 @@ pub struct GameServerDetail {
     pub data_dir_env: String,
     pub app: AppDetail,
     pub horizon_update: Option<HorizonUpdateStatus>,
+    pub horizon_release: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]

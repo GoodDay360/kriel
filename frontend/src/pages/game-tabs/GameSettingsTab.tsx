@@ -28,7 +28,7 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
   const easyVersionsQ = createQuery(() => ({
     queryKey: ["easy-horizon-versions"],
     queryFn: getEasyHorizonVersions,
-    staleTime: 3_600_000,
+    staleTime: 300_000,
     enabled: isEasyHorizon(),
   }));
   const loadersQ = createQuery(() => ({
@@ -107,6 +107,11 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
 
   const horizonStatus = () => props.game.horizon_update;
   const horizonRunning = () => horizonStatus()?.state === "running";
+  createEffect(() => {
+    if (horizonStatus()?.state === "done") {
+      void qc.invalidateQueries({ queryKey: ["easy-horizon-versions"] });
+    }
+  });
   const horizonTone = () => {
     const state = horizonStatus()?.state;
     if (state === "running") return "blue" as const;
@@ -119,6 +124,7 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
     onSuccess: (detail) => {
       qc.setQueryData(["game", props.game.id], detail);
       void qc.invalidateQueries({ queryKey: ["games"] });
+      void qc.invalidateQueries({ queryKey: ["easy-horizon-versions"] });
       toast.success(
         "Easy Horizon update started",
         detail.horizon_update?.message ?? "The server stops automatically if running and starts again when the update finishes.",
@@ -395,6 +401,13 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
                   <div class="font-semibold text-[13px] flex flex-wrap items-center gap-2">
                     <Icon name="layers" size={14} /> Easy Horizon Server version
                     <Badge tone="accent">Minecraft {props.game.mc_version}</Badge>
+                    <Show when={props.game.horizon_release}>
+                      {(release) => (
+                        <Badge tone="default" title="Installed Easy Horizon release">
+                          Installed {release()}
+                        </Badge>
+                      )}
+                    </Show>
                     <Show when={horizonStatus()}>
                       <Badge tone={horizonTone()}>
                         {horizonStatus()!.state === "running"

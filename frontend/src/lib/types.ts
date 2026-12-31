@@ -541,6 +541,7 @@ export interface GameServerDetail extends GameServerSummary {
   data_dir_env: string;
   app: AppDetail;
   horizon_update: HorizonUpdateStatus | null;
+  horizon_release?: string | null;
 }
 
 export interface GameCreate {

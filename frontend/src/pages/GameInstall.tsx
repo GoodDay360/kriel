@@ -25,7 +25,7 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
   const easyVersionsQ = createQuery(() => ({
     queryKey: ["easy-horizon-versions"],
     queryFn: getEasyHorizonVersions,
-    staleTime: 3600000,
+    staleTime: 300000,
     enabled: isEasyHorizon(),
   }));
 

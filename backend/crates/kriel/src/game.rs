@@ -32,6 +32,7 @@ const EASY_HORIZON_SCRIPT_MAX: u64 = 2 * 1024 * 1024;
 const EASY_HORIZON_DATA_DIR: &str = "easy-server-data";
 const EASY_HORIZON_LEGACY_DATA_DIR: &str = "horizon-server-data";
 const EASY_HORIZON_RELEASES_URL: &str = "https://api.github.com/repos/GoodDay360/easy-horizon-server/releases?per_page=100";
+const EASY_HORIZON_VERSIONS_TTL_MS: i64 = 5 * 60 * 1000;
 const EASY_HORIZON_INSTALL_TIMEOUT_SECS: u64 = 30 * 60;
 const MAX_JAVA_DOWNLOAD: u64 = 768 * 1024 * 1024;
 const FABRIC_INSTALL_TIMEOUT_SECS: u64 = 15 * 60;
@@ -61,6 +62,17 @@ fn clear_horizon_update_status(app_id: &str) {
             map.remove(app_id);
         }
     }
+}
+
+fn clear_easy_horizon_versions_cache() {
+    if let Ok(mut guard) = EASY_HORIZON_VERSIONS_CACHE.lock() {
+        *guard = None;
+    }
+}
+
+pub fn easy_horizon_installed_release(server_dir: &Path) -> Option<String> {
+    let path = easy_horizon_data_dir(server_dir).join("release");
+    fs::read_to_string(path).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
 fn log_line(state: &ServerState, app_id: &str, line: impl AsRef<str>) {
@@ -672,7 +684,7 @@ pub async fn easy_horizon_versions() -> Result<EasyHorizonVersionsResponse, ApiE
     let now = now_ms();
     if let Ok(guard) = EASY_HORIZON_VERSIONS_CACHE.lock() {
         if let Some((at, cached)) = guard.as_ref() {
-            if now - *at < 3_600_000 {
+            if now - *at < EASY_HORIZON_VERSIONS_TTL_MS {
                 return Ok(cached.clone());
             }
         }
@@ -1480,6 +1492,11 @@ pub fn detail(state: &ServerState, app_id: &str) -> Result<GameServerDetail, Api
         data_dir_env: "KRIEL_APP_DATA_DIR".into(),
         app: state.manager.app_detail(state, &app),
         horizon_update: horizon_update_status(app_id),
+        horizon_release: if game.loader == LOADER_EASY_HORIZON {
+            easy_horizon_installed_release(Path::new(&game.server_dir))
+        } else {
+            None
+        },
     })
 }
 
@@ -1500,6 +1517,8 @@ pub async fn start_horizon_update(
     if horizon_update_status(app_id).map(|s| s.state == "running").unwrap_or(false) {
         return Err(ApiError::conflict("an Easy Horizon Server update is already running"));
     }
+    // An update may follow a newly published release; read the release list fresh.
+    clear_easy_horizon_versions_cache();
     let target_version = match target_version.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
         Some(v) => {
             let v = validate_mc_version(v)?;
