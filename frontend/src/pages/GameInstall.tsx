@@ -216,7 +216,8 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
                       loading={refreshEasyVersionsMut.isPending}
                       disabled={refreshEasyVersionsMut.isPending}
                       onClick={() => refreshEasyVersionsMut.mutate()}
-                      title="Fetch the latest Easy Horizon releases from GitHub and refresh the cache"
+                      title="Force Refresh"
+                      aria-label="Force Refresh"
                     />
                   </div>
                 </Field>

@@ -443,7 +443,7 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
                   hint={
                     easyVersionsQ.isError
                       ? "Could not load Easy Horizon versions; the current version stays available."
-                      : "Published Easy Horizon versions from GitHub releases, newest first. Cached for 5 hours; use Refresh versions to fetch now."
+                      : "Published Easy Horizon versions from GitHub releases, newest first. Cached for 5 hours; use Force Refresh to fetch now."
                   }
                 >
                   <select
@@ -487,7 +487,7 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
                   onClick={() => refreshVersionsMut.mutate()}
                   title="Fetch the latest Easy Horizon releases from GitHub and refresh the cache"
                 >
-                  Refresh versions
+                  Force Refresh
                 </Button>
               </div>
               <Show when={horizonStatus()?.message}>
