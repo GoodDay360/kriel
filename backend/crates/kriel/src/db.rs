@@ -13,6 +13,8 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (4, include_str!("../migrations/0004_game_backups.sql")),
     (5, include_str!("../migrations/0005_game_jvm_settings.sql")),
     (6, include_str!("../migrations/0006_game_no_auto_restart.sql")),
+    (7, include_str!("../migrations/0007_users_roles.sql")),
+    (8, include_str!("../migrations/0008_user_permissions.sql")),
 ];
 
 pub struct Db {
@@ -113,19 +115,93 @@ impl Db {
     pub fn user_count(&self) -> rusqlite::Result<i64> {
         self.lock()?.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
     }
-    pub fn get_user(&self, username: &str) -> rusqlite::Result<Option<(String, String)>> {
-        self.lock()?
-            .query_row("SELECT username, password_hash FROM users WHERE username = ?1", params![username], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
-            .optional()
+    const USER_COLS: &'static str = "username, password_hash, role, can_manage_users, can_delete_services, can_manage_services, can_manage_game_files, can_manage_tokens, can_manage_system, created_at";
+
+    fn user_from_row(r: &Row<'_>) -> rusqlite::Result<UserRecord> {
+        Ok(UserRecord {
+            username: r.get(0)?,
+            password_hash: r.get(1)?,
+            role: r.get(2)?,
+            permissions: UserPermissions {
+                can_manage_users: r.get::<_, i64>(3)? != 0,
+                can_delete_services: r.get::<_, i64>(4)? != 0,
+                can_manage_services: r.get::<_, i64>(5)? != 0,
+                can_manage_game_files: r.get::<_, i64>(6)? != 0,
+                can_manage_tokens: r.get::<_, i64>(7)? != 0,
+                can_manage_system: r.get::<_, i64>(8)? != 0,
+            },
+            created_at: r.get(9)?,
+        })
     }
-    pub fn create_user(&self, username: &str, password_hash: &str) -> rusqlite::Result<()> {
+
+    pub fn get_user(&self, username: &str) -> rusqlite::Result<Option<UserRecord>> {
+        let sql = format!("SELECT {} FROM users WHERE username = ?1", Self::USER_COLS);
+        self.lock()?.query_row(&sql, params![username], Self::user_from_row).optional()
+    }
+    pub fn create_user(&self, username: &str, password_hash: &str, role: &str, p: &UserPermissions) -> rusqlite::Result<()> {
         self.lock()?.execute(
-            "INSERT INTO users(username, password_hash, created_at) VALUES (?1, ?2, ?3)",
-            params![username, password_hash, now_ms()],
+            "INSERT INTO users(username, password_hash, role, can_manage_users, can_delete_services, can_manage_services, can_manage_game_files, can_manage_tokens, can_manage_system, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                username,
+                password_hash,
+                role,
+                p.can_manage_users as i64,
+                p.can_delete_services as i64,
+                p.can_manage_services as i64,
+                p.can_manage_game_files as i64,
+                p.can_manage_tokens as i64,
+                p.can_manage_system as i64,
+                now_ms()
+            ],
         )?;
         Ok(())
+    }
+    pub fn list_users(&self) -> rusqlite::Result<Vec<UserAccount>> {
+        let conn = self.lock()?;
+        let sql = format!(
+            "SELECT {} FROM users ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, username COLLATE NOCASE",
+            Self::USER_COLS
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([], Self::user_from_row)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?.account());
+        }
+        Ok(out)
+    }
+    pub fn update_user(&self, username: &str, password_hash: Option<&str>, p: Option<&UserPermissions>) -> rusqlite::Result<bool> {
+        let conn = self.lock()?;
+        let mut changed = 0;
+        if let Some(hash) = password_hash {
+            changed += conn.execute("UPDATE users SET password_hash = ?2 WHERE username = ?1", params![username, hash])?;
+        }
+        if let Some(p) = p {
+            changed += conn.execute(
+                "UPDATE users SET can_manage_users = ?2, can_delete_services = ?3, can_manage_services = ?4, can_manage_game_files = ?5, can_manage_tokens = ?6, can_manage_system = ?7 WHERE username = ?1",
+                params![
+                    username,
+                    p.can_manage_users as i64,
+                    p.can_delete_services as i64,
+                    p.can_manage_services as i64,
+                    p.can_manage_game_files as i64,
+                    p.can_manage_tokens as i64,
+                    p.can_manage_system as i64
+                ],
+            )?;
+        }
+        if password_hash.is_none() && p.is_none() {
+            return Ok(conn.query_row("SELECT COUNT(*) FROM users WHERE username = ?1", params![username], |r| r.get::<_, i64>(0))? > 0);
+        }
+        Ok(changed > 0)
+    }
+    pub fn delete_user(&self, username: &str) -> rusqlite::Result<bool> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM sessions WHERE username = ?1", params![username])?;
+        let deleted = tx.execute("DELETE FROM users WHERE username = ?1", params![username])?;
+        tx.commit()?;
+        Ok(deleted > 0)
     }
     pub fn update_password(&self, username: &str, password_hash: &str) -> rusqlite::Result<()> {
         self.lock()?.execute("UPDATE users SET password_hash = ?2 WHERE username = ?1", params![username, password_hash])?;

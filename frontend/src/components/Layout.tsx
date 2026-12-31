@@ -4,7 +4,7 @@ import { Icon, type IconName } from "./icons";
 import { Link } from "./Link";
 import { location } from "../lib/location";
 import { CompactThemePicker } from "./ThemePicker";
-import { meta, sessionUser } from "../lib/session";
+import { can, meta, sessionUser } from "../lib/session";
 
 interface NavDef {
   name: "overview" | "new-service" | "settings";
@@ -47,7 +47,9 @@ function ThemeButton(props: { placement?: "right-end" | "bottom-end"; compact?: 
 export function Layout(props: ParentProps<{ onLogout: () => void }>): JSX.Element {
   const routeName = () => location().route.name;
   const username = () => sessionUser()?.username ?? "user";
+  const roleLabel = () => (sessionUser()?.role === "admin" ? "admin" : "sub-user");
   const version = () => meta()?.version ?? "";
+  const visibleNav = () => NAV.filter((item) => item.name !== "new-service" || can("can_manage_services"));
 
   return (
     <div class="shell">
@@ -66,7 +68,7 @@ export function Layout(props: ParentProps<{ onLogout: () => void }>): JSX.Elemen
 
         <nav class="flex flex-col gap-1 flex-1" aria-label="Main navigation">
           <div class="section-label px-2.5 pt-2 pb-1">Manage</div>
-          {NAV.filter((item) => item.name !== "settings").map((item) => (
+          {visibleNav().filter((item) => item.name !== "settings").map((item) => (
             <Link
               href={item.href}
               class="nav-item"
@@ -106,7 +108,7 @@ export function Layout(props: ParentProps<{ onLogout: () => void }>): JSX.Elemen
             <div class="min-w-0 flex-1">
               <div class="text-[12.5px] font-semibold truncate">{username()}</div>
               <div class="text-[11px]" style={{ color: "var(--text-faint)" }}>
-                signed in
+                {roleLabel()}
               </div>
             </div>
             <button
@@ -161,7 +163,7 @@ export function Layout(props: ParentProps<{ onLogout: () => void }>): JSX.Elemen
         </main>
 
         <nav class="mobile-nav" aria-label="Mobile navigation">
-          {NAV.map((item) => (
+          {visibleNav().map((item) => (
             <Link
               href={item.href}
               class="mobile-nav-item"

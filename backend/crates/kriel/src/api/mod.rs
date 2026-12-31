@@ -11,7 +11,7 @@ use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use futures_util::StreamExt;
 use rust_embed::RustEmbed;
@@ -42,6 +42,8 @@ pub struct AuthCtx {
     pub username: Option<String>,
     pub session_hash: Option<String>,
     pub scopes: Vec<String>,
+    pub role: Option<String>,
+    pub permissions: UserPermissions,
 }
 
 impl FromRequestParts<Arc<ServerState>> for AuthCtx {
@@ -75,6 +77,46 @@ pub fn require_admin(auth: &AuthCtx) -> Result<(), ApiError> {
     } else {
         Err(ApiError::forbidden("this endpoint requires a dashboard session; API tokens are limited to deploy routes"))
     }
+}
+
+fn require_perm(auth: &AuthCtx, allowed: bool, label: &str) -> Result<(), ApiError> {
+    require_admin(auth)?;
+    if allowed {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden(format!("this account does not have permission to {label}")))
+    }
+}
+
+pub fn require_manage_users(auth: &AuthCtx) -> Result<(), ApiError> {
+    require_perm(auth, auth.permissions.can_manage_users, "manage sub-users")
+}
+
+pub fn require_delete_services(auth: &AuthCtx) -> Result<(), ApiError> {
+    require_perm(auth, auth.permissions.can_delete_services, "delete services")
+}
+
+pub fn require_manage_services(auth: &AuthCtx) -> Result<(), ApiError> {
+    require_perm(auth, auth.permissions.can_manage_services, "create or change services")
+}
+
+pub fn require_manage_services_or_token(auth: &AuthCtx) -> Result<(), ApiError> {
+    if !auth.is_session {
+        return Ok(());
+    }
+    require_manage_services(auth)
+}
+
+pub fn require_manage_game_files(auth: &AuthCtx) -> Result<(), ApiError> {
+    require_perm(auth, auth.permissions.can_manage_game_files, "manage game files, mods and backups")
+}
+
+pub fn require_manage_tokens(auth: &AuthCtx) -> Result<(), ApiError> {
+    require_perm(auth, auth.permissions.can_manage_tokens, "manage API tokens")
+}
+
+pub fn require_manage_system(auth: &AuthCtx) -> Result<(), ApiError> {
+    require_perm(auth, auth.permissions.can_manage_system, "view or change Kriel system settings")
 }
 
 fn is_mutating(method: &Method) -> bool {
@@ -176,7 +218,15 @@ fn authenticate(state: &Arc<ServerState>, req: &Request) -> Result<AuthCtx, ApiE
             return Err(ApiError::forbidden("API token has no usable scopes"));
         }
         let _ = state.db.touch_api_token(&rec.id);
-        return Ok(AuthCtx { actor: format!("token:{}", rec.name), is_session: false, username: None, session_hash: None, scopes: rec.scopes });
+        return Ok(AuthCtx {
+            actor: format!("token:{}", rec.name),
+            is_session: false,
+            username: None,
+            session_hash: None,
+            scopes: rec.scopes,
+            role: None,
+            permissions: UserPermissions::none(),
+        });
     }
     let token = parse_cookie(req.headers(), SESSION_COOKIE).ok_or_else(|| ApiError::unauthorized("authentication required"))?;
     let hash = auth::hash_token(&token);
@@ -191,7 +241,23 @@ fn authenticate(state: &Arc<ServerState>, req: &Request) -> Result<AuthCtx, ApiE
             return Err(ApiError::new(StatusCode::FORBIDDEN, "csrf_failed", "missing or invalid X-CSRF-Token header"));
         }
     }
-    Ok(AuthCtx { actor: sess.username.clone(), is_session: true, username: Some(sess.username), session_hash: Some(hash), scopes: vec!["admin".into()] })
+    let user = match state.db.get_user(&sess.username)? {
+        Some(u) => u,
+        None => {
+            let _ = state.db.delete_session(&hash);
+            return Err(ApiError::unauthorized("account no longer exists"));
+        }
+    };
+    let permissions = user.effective_permissions();
+    Ok(AuthCtx {
+        actor: sess.username.clone(),
+        is_session: true,
+        username: Some(sess.username),
+        session_hash: Some(hash),
+        scopes: vec!["user".into()],
+        role: Some(user.role),
+        permissions,
+    })
 }
 
 fn is_public_api(method: &Method, path: &str) -> bool {
@@ -286,6 +352,8 @@ pub fn build_router(state: Arc<ServerState>) -> Router {
         .route("/auth/logout", post(auth_logout))
         .route("/auth/me", get(auth_me))
         .route("/auth/password", post(auth_password))
+        .route("/users", get(list_users).post(create_user))
+        .route("/users/{username}", patch(update_user).delete(delete_user))
         .route("/apps", get(list_apps).post(create_app))
         .route("/apps/{id}", get(get_app).patch(update_app).delete(delete_app))
         .route("/apps/{id}/start", post(start_app))
@@ -402,17 +470,18 @@ pub async fn auth_login(State(state): State<Arc<ServerState>>, ConnectInfo(peer)
     }
     let username = req.username.trim();
     let user = state.db.get_user(username).ok().flatten();
-    let valid = user.as_ref().map(|(_, h)| auth::verify_password(&req.password, h)).unwrap_or(false);
+    let valid = user.as_ref().map(|u| auth::verify_password(&req.password, &u.password_hash)).unwrap_or(false);
     if !valid {
         state.login_limiter.record_failure(ip);
         state.audit("anonymous", "auth.login_failed", username, &format!("ip={ip}"));
         return ApiError::unauthorized("invalid username or password").into_response();
     }
+    let user = user.expect("verified user exists");
     state.login_limiter.record_success(ip);
     match issue_session(&state, username) {
         Ok((token, csrf)) => {
             state.audit(username, "auth.login", username, &format!("ip={ip}"));
-            let mut resp = Json(AuthResponse { user: UserInfo { username: username.to_string() }, csrf_token: csrf }).into_response();
+            let mut resp = Json(AuthResponse { user: user.info(), csrf_token: csrf }).into_response();
             if let Ok(v) = HeaderValue::from_str(&cookie_value(&state, &token, SESSION_TTL_SECS)) {
                 resp.headers_mut().append(header::SET_COOKIE, v);
             }
@@ -438,13 +507,26 @@ pub async fn auth_setup(State(state): State<Arc<ServerState>>, ConnectInfo(peer)
         Ok(h) => h,
         Err(e) => return ApiError::internal(format!("password hashing failed: {e}")).into_response(),
     };
-    if let Err(e) = state.db.create_user(&username, &hash) {
+    if let Err(e) = state.db.create_user(&username, &hash, "admin", &UserPermissions::all()) {
         return if state.setup_required() { ApiError::internal(format!("could not create user: {e}")).into_response() } else { ApiError::conflict("setup has already been completed").into_response() };
     }
     state.audit(&username, "auth.setup", &username, &format!("initial admin account created from {}", peer.ip()));
     match issue_session(&state, &username) {
         Ok((token, csrf)) => {
-            let mut resp = Json(AuthResponse { user: UserInfo { username }, csrf_token: csrf }).into_response();
+            let mut resp = Json(AuthResponse {
+                user: UserInfo {
+                    username,
+                    role: "admin".into(),
+                    can_manage_users: true,
+                    can_delete_services: true,
+                    can_manage_services: true,
+                    can_manage_game_files: true,
+                    can_manage_tokens: true,
+                    can_manage_system: true,
+                },
+                csrf_token: csrf,
+            })
+            .into_response();
             if let Ok(v) = HeaderValue::from_str(&cookie_value(&state, &token, SESSION_TTL_SECS)) {
                 resp.headers_mut().append(header::SET_COOKIE, v);
             }
@@ -470,7 +552,8 @@ pub async fn auth_logout(State(state): State<Arc<ServerState>>, headers: HeaderM
 #[utoipa::path(get, path = "/api/auth/me", responses((status = 200, body = AuthResponse)))]
 pub async fn auth_me(State(state): State<Arc<ServerState>>, headers: HeaderMap) -> Result<Json<AuthResponse>, ApiError> {
     let sess = valid_session(&state, &headers).ok_or_else(|| ApiError::unauthorized("not logged in"))?;
-    Ok(Json(AuthResponse { user: UserInfo { username: sess.username }, csrf_token: sess.csrf_token }))
+    let user = state.db.get_user(&sess.username)?.ok_or_else(|| ApiError::unauthorized("account no longer exists"))?;
+    Ok(Json(AuthResponse { user: user.info(), csrf_token: sess.csrf_token }))
 }
 
 #[utoipa::path(post, path = "/api/auth/password", request_body = PasswordChange, responses((status = 200, body = Object)), security(("session" = [])))]
@@ -478,7 +561,7 @@ pub async fn auth_password(State(state): State<Arc<ServerState>>, auth: AuthCtx,
     require_admin(&auth)?;
     let username = auth.username.clone().ok_or_else(|| ApiError::unauthorized("not logged in"))?;
     validate_password(&req.new_password)?;
-    let (_, hash) = state.db.get_user(&username)?.ok_or_else(|| ApiError::unauthorized("account not found"))?;
+    let hash = state.db.get_user(&username)?.ok_or_else(|| ApiError::unauthorized("account not found"))?.password_hash;
     if !auth::verify_password(&req.current_password, &hash) {
         state.audit(&username, "auth.password_change_failed", &username, "wrong current password");
         return Err(ApiError::forbidden("current password is incorrect"));
@@ -493,17 +576,150 @@ pub async fn auth_password(State(state): State<Arc<ServerState>>, auth: AuthCtx,
     Ok(Json(json!({})))
 }
 
+// ===================== sub-users =====================
+
+#[utoipa::path(get, path = "/api/users", responses((status = 200, body = Vec<UserAccount>)), security(("session" = [])))]
+pub async fn list_users(State(state): State<Arc<ServerState>>, auth: AuthCtx) -> Result<Json<Vec<UserAccount>>, ApiError> {
+    require_manage_users(&auth)?;
+    Ok(Json(state.db.list_users()?))
+}
+
+#[utoipa::path(post, path = "/api/users", request_body = UserCreate, responses((status = 200, body = UserAccount)), security(("session" = [])))]
+pub async fn create_user(State(state): State<Arc<ServerState>>, auth: AuthCtx, ApiJson(req): ApiJson<UserCreate>) -> Result<Json<UserAccount>, ApiError> {
+    require_manage_users(&auth)?;
+    let username = validate_username(&req.username)?;
+    validate_password(&req.password)?;
+    if state.db.get_user(&username)?.is_some() {
+        return Err(ApiError::conflict("username already exists"));
+    }
+    let perms = UserPermissions {
+        can_manage_users: req.can_manage_users,
+        can_delete_services: req.can_delete_services,
+        can_manage_services: req.can_manage_services,
+        can_manage_game_files: req.can_manage_game_files,
+        can_manage_tokens: req.can_manage_tokens,
+        can_manage_system: req.can_manage_system,
+    };
+    let hash = auth::hash_password(&req.password).map_err(|e| ApiError::internal(format!("password hashing failed: {e}")))?;
+    state.db.create_user(&username, &hash, "subuser", &perms)?;
+    let created = state.db.get_user(&username)?.ok_or_else(|| ApiError::internal("created user could not be loaded"))?;
+    state.audit(
+        &auth.actor,
+        "user.created",
+        &username,
+        &format!(
+            "manage_users={} delete_services={} manage_services={} game_files={} tokens={} system={}",
+            perms.can_manage_users,
+            perms.can_delete_services,
+            perms.can_manage_services,
+            perms.can_manage_game_files,
+            perms.can_manage_tokens,
+            perms.can_manage_system
+        ),
+    );
+    Ok(Json(created.account()))
+}
+
+#[utoipa::path(patch, path = "/api/users/{username}", params(("username" = String, Path, description = "username")), request_body = UserUpdate, responses((status = 200, body = UserAccount)), security(("session" = [])))]
+pub async fn update_user(
+    State(state): State<Arc<ServerState>>,
+    Path(username): Path<String>,
+    auth: AuthCtx,
+    ApiJson(req): ApiJson<UserUpdate>,
+) -> Result<Json<UserAccount>, ApiError> {
+    require_manage_users(&auth)?;
+    let target = state.db.get_user(&username)?.ok_or_else(|| ApiError::not_found("user not found"))?;
+    if target.role == "admin" {
+        return Err(ApiError::forbidden("the admin account cannot be modified here; use Account settings"));
+    }
+    if auth.username.as_deref() == Some(target.username.as_str()) {
+        return Err(ApiError::forbidden("you cannot change your own account here; use Account settings"));
+    }
+    let perm_fields = [
+        req.can_manage_users,
+        req.can_delete_services,
+        req.can_manage_services,
+        req.can_manage_game_files,
+        req.can_manage_tokens,
+        req.can_manage_system,
+    ];
+    if req.password.is_none() && perm_fields.iter().all(|v| v.is_none()) {
+        return Err(ApiError::validation("provide a new password or at least one permission"));
+    }
+    let new_hash = match &req.password {
+        Some(pw) => {
+            validate_password(pw)?;
+            Some(auth::hash_password(pw).map_err(|e| ApiError::internal(format!("password hashing failed: {e}")))?)
+        }
+        None => None,
+    };
+    let new_perms = if perm_fields.iter().any(|v| v.is_some()) {
+        let mut p = target.permissions.clone();
+        if let Some(v) = req.can_manage_users { p.can_manage_users = v; }
+        if let Some(v) = req.can_delete_services { p.can_delete_services = v; }
+        if let Some(v) = req.can_manage_services { p.can_manage_services = v; }
+        if let Some(v) = req.can_manage_game_files { p.can_manage_game_files = v; }
+        if let Some(v) = req.can_manage_tokens { p.can_manage_tokens = v; }
+        if let Some(v) = req.can_manage_system { p.can_manage_system = v; }
+        Some(p)
+    } else {
+        None
+    };
+    let changed = state.db.update_user(&target.username, new_hash.as_deref(), new_perms.as_ref())?;
+    if !changed {
+        return Err(ApiError::not_found("user not found"));
+    }
+    if new_hash.is_some() {
+        state.db.delete_sessions_for_user(&target.username, None)?;
+    }
+    let updated = state.db.get_user(&target.username)?.ok_or_else(|| ApiError::not_found("user not found"))?;
+    let mut details = Vec::new();
+    if new_hash.is_some() {
+        details.push("password reset".to_string());
+    }
+    if let Some(p) = &new_perms {
+        details.push(format!(
+            "permissions: manage_users={} delete_services={} manage_services={} game_files={} tokens={} system={}",
+            p.can_manage_users,
+            p.can_delete_services,
+            p.can_manage_services,
+            p.can_manage_game_files,
+            p.can_manage_tokens,
+            p.can_manage_system
+        ));
+    }
+    state.audit(&auth.actor, "user.updated", &target.username, &details.join(" "));
+    Ok(Json(updated.account()))
+}
+
+#[utoipa::path(delete, path = "/api/users/{username}", params(("username" = String, Path, description = "username")), responses((status = 200, body = Object)), security(("session" = [])))]
+pub async fn delete_user(State(state): State<Arc<ServerState>>, Path(username): Path<String>, auth: AuthCtx) -> Result<Json<serde_json::Value>, ApiError> {
+    require_manage_users(&auth)?;
+    let target = state.db.get_user(&username)?.ok_or_else(|| ApiError::not_found("user not found"))?;
+    if target.role == "admin" {
+        return Err(ApiError::forbidden("the admin account cannot be deleted"));
+    }
+    if auth.username.as_deref() == Some(target.username.as_str()) {
+        return Err(ApiError::forbidden("you cannot delete your own account"));
+    }
+    if !state.db.delete_user(&target.username)? {
+        return Err(ApiError::not_found("user not found"));
+    }
+    state.audit(&auth.actor, "user.deleted", &target.username, "sessions revoked");
+    Ok(Json(json!({})))
+}
+
 // ===================== tokens / audit / settings =====================
 
 #[utoipa::path(get, path = "/api/tokens", responses((status = 200, body = Vec<ApiToken>)), security(("session" = [])))]
 pub async fn list_tokens(State(state): State<Arc<ServerState>>, auth: AuthCtx) -> Result<Json<Vec<ApiToken>>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_tokens(&auth)?;
     Ok(Json(state.db.list_api_tokens()?))
 }
 
 #[utoipa::path(post, path = "/api/tokens", request_body = ApiTokenCreate, responses((status = 200, body = ApiTokenCreated)), security(("session" = [])))]
 pub async fn create_token(State(state): State<Arc<ServerState>>, auth: AuthCtx, ApiJson(req): ApiJson<ApiTokenCreate>) -> Result<Json<ApiTokenCreated>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_tokens(&auth)?;
     let name = req.name.trim();
     if name.is_empty() || name.len() > 80 {
         return Err(ApiError::validation("token name must be 1-80 characters"));
@@ -526,7 +742,7 @@ pub async fn create_token(State(state): State<Arc<ServerState>>, auth: AuthCtx, 
 
 #[utoipa::path(delete, path = "/api/tokens/{id}", params(("id" = String, Path, description = "token id")), responses((status = 200, body = Object)), security(("session" = [])))]
 pub async fn delete_token(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx) -> Result<Json<serde_json::Value>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_tokens(&auth)?;
     if !state.db.delete_api_token(&id)? {
         return Err(ApiError::not_found("token not found"));
     }
@@ -541,25 +757,25 @@ pub struct LimitQuery2 {
 
 #[utoipa::path(get, path = "/api/audit", responses((status = 200, body = Vec<AuditEntry>)), security(("session" = [])))]
 pub async fn list_audit(State(state): State<Arc<ServerState>>, Query(q): Query<LimitQuery2>, auth: AuthCtx) -> Result<Json<Vec<AuditEntry>>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_system(&auth)?;
     Ok(Json(state.db.list_audit(q.limit.unwrap_or(100).clamp(1, 1000))?))
 }
 
 #[utoipa::path(get, path = "/api/settings/env", responses((status = 200, body = SettingsEnv)), security(("session" = [])))]
 pub async fn get_settings_env(State(state): State<Arc<ServerState>>, auth: AuthCtx) -> Result<Json<SettingsEnv>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_system(&auth)?;
     Ok(Json(state.settings_env()))
 }
 
 #[utoipa::path(get, path = "/api/update", responses((status = 200, body = UpdateInfo)), security(("session" = [])))]
 pub async fn get_update_info(State(state): State<Arc<ServerState>>, auth: AuthCtx) -> Result<Json<UpdateInfo>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_system(&auth)?;
     Ok(Json(update::status(&state, false).await))
 }
 
 #[utoipa::path(post, path = "/api/update/check", responses((status = 200, body = UpdateInfo)), security(("session" = [])))]
 pub async fn check_update(State(state): State<Arc<ServerState>>, auth: AuthCtx) -> Result<Json<UpdateInfo>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_system(&auth)?;
     let info = update::status(&state, true).await;
     state.audit(&auth.actor, "system.update_checked", &info.current_version, &format!("latest={} available={}", info.latest_version.as_deref().unwrap_or("unknown"), info.update_available));
     Ok(Json(info))
@@ -567,7 +783,7 @@ pub async fn check_update(State(state): State<Arc<ServerState>>, auth: AuthCtx) 
 
 #[utoipa::path(post, path = "/api/update/install", responses((status = 200, body = UpdateInstallResponse)), security(("session" = [])))]
 pub async fn install_update(State(state): State<Arc<ServerState>>, auth: AuthCtx) -> Result<Json<UpdateInstallResponse>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_system(&auth)?;
     let resp = update::install_latest(&state, &auth.actor).await?;
     Ok(Json(resp))
 }
@@ -608,7 +824,7 @@ pub struct FsQuery {
 
 #[utoipa::path(get, path = "/api/fs/list", responses((status = 200, body = FsListing)), security(("session" = [])))]
 pub async fn fs_list(State(state): State<Arc<ServerState>>, Query(q): Query<FsQuery>, auth: AuthCtx) -> Result<Json<FsListing>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_services(&auth)?;
     let roots = canonical_roots(&state);
     let roots_display: Vec<String> = roots.iter().map(|r| clean_path(r)).collect();
     let Some(raw) = q.path.filter(|p| !p.trim().is_empty()) else {
@@ -670,7 +886,7 @@ pub async fn fs_list(State(state): State<Arc<ServerState>>, Query(q): Query<FsQu
 
 #[utoipa::path(post, path = "/api/fs/check-executable", request_body = FsCheckRequest, responses((status = 200, body = FsCheckResponse)), security(("session" = [])))]
 pub async fn fs_check(State(state): State<Arc<ServerState>>, auth: AuthCtx, ApiJson(req): ApiJson<FsCheckRequest>) -> Result<Json<FsCheckResponse>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_services(&auth)?;
     let roots = canonical_roots(&state);
     let canon = std::fs::canonicalize(req.path.trim()).map_err(|e| ApiError::validation(format!("path '{}' is not accessible: {e}", req.path)))?;
     if !within_roots(&canon, &roots) {
@@ -782,6 +998,7 @@ pub async fn fetch_url_handler(
     auth: AuthCtx,
     ApiJson(req): ApiJson<FetchUrlRequest>,
 ) -> Result<Json<UploadInfo>, ApiError> {
+    require_manage_services_or_token(&auth)?;
     let url = req.url.trim().to_string();
     let upload_id = random_id("upl");
     let dir = state.uploads_dir().join(&upload_id);
@@ -822,10 +1039,11 @@ pub async fn fetch_url_handler(
 #[utoipa::path(post, path = "/api/deploys/upload", params(("filename" = Option<String>, Query, description = "original filename"), ("kind" = Option<String>, Query, description = "executable or archive")), responses((status = 200, body = UploadInfo)), security(("session" = []), ("bearer" = [])))]
 pub async fn upload_handler(
     State(state): State<Arc<ServerState>>,
-    _auth: AuthCtx,
+    auth: AuthCtx,
     Query(q): Query<UploadQuery>,
     req: Request,
 ) -> Result<Json<UploadInfo>, ApiError> {
+    require_manage_services_or_token(&auth)?;
     let max = state.config.max_upload_size;
     let upload_id = random_id("upl");
     let dir = state.uploads_dir().join(&upload_id);
@@ -864,12 +1082,14 @@ pub async fn upload_handler(
 
 #[utoipa::path(post, path = "/api/apps/{id}/deploys", params(("id" = String, Path, description = "app id")), request_body = DeployFromUpload, responses((status = 202, body = Deploy)), security(("session" = []), ("bearer" = [])))]
 pub async fn deploy_from_upload(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx, ApiJson(req): ApiJson<DeployFromUpload>) -> Result<(StatusCode, Json<Deploy>), ApiError> {
+    require_manage_services_or_token(&auth)?;
     let d = deploy::deploy_from_upload(state, &id, req, &auth.actor).await?;
     Ok((StatusCode::ACCEPTED, Json(d)))
 }
 
 #[utoipa::path(post, path = "/api/apps/{id}/deploys/path", params(("id" = String, Path, description = "app id")), request_body = DeployFromPath, responses((status = 202, body = Deploy)), security(("session" = []), ("bearer" = [])))]
 pub async fn deploy_from_path(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx, ApiJson(req): ApiJson<DeployFromPath>) -> Result<(StatusCode, Json<Deploy>), ApiError> {
+    require_manage_services_or_token(&auth)?;
     let d = deploy::deploy_from_path(state, &id, req, &auth.actor).await?;
     Ok((StatusCode::ACCEPTED, Json(d)))
 }
@@ -892,6 +1112,7 @@ pub async fn get_deploy(State(state): State<Arc<ServerState>>, Path((id, deploy_
 
 #[utoipa::path(post, path = "/api/apps/{id}/rollback/{release_id}", params(("id" = String, Path, description = "app id"), ("release_id" = String, Path, description = "release id")), responses((status = 202, body = Deploy)), security(("session" = []), ("bearer" = [])))]
 pub async fn rollback(State(state): State<Arc<ServerState>>, Path((id, release_id)): Path<(String, String)>, auth: AuthCtx) -> Result<(StatusCode, Json<Deploy>), ApiError> {
+    require_manage_services_or_token(&auth)?;
     let d = deploy::rollback(state, &id, &release_id, &auth.actor).await?;
     Ok((StatusCode::ACCEPTED, Json(d)))
 }
@@ -932,13 +1153,13 @@ fn scan_with_config(state: &Arc<ServerState>, dir: Option<&FsPath>) -> SystemdSc
 
 #[utoipa::path(get, path = "/api/import/systemd", responses((status = 200, body = SystemdScan)), security(("session" = [])))]
 pub async fn systemd_scan(State(state): State<Arc<ServerState>>, auth: AuthCtx) -> Result<Json<SystemdScan>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_system(&auth)?;
     Ok(Json(scan_with_config(&state, None)))
 }
 
 #[utoipa::path(post, path = "/api/import/systemd", request_body = SystemdImportRequest, responses((status = 200, body = SystemdImportResponse)), security(("session" = [])))]
 pub async fn systemd_import(State(state): State<Arc<ServerState>>, auth: AuthCtx, ApiJson(req): ApiJson<SystemdImportRequest>) -> Result<Json<SystemdImportResponse>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_system(&auth)?;
     if req.names.len() > 100 {
         return Err(ApiError::validation("too many units requested (max 100)"));
     }
@@ -1131,6 +1352,7 @@ impl Modify for SecurityAddon {
     info(title = "Kriel API", version = env!("CARGO_PKG_VERSION"), description = "REST API for Kriel, a lightweight self-hosted PaaS for plain processes. Mutating session-authenticated requests need the X-CSRF-Token header returned by login/setup/me. See docs/CONTRACT.md for SSE event formats."),
     paths(
         health, meta, auth_login, auth_setup, auth_logout, auth_me, auth_password,
+        list_users, create_user, update_user, delete_user,
         list_tokens, create_token, delete_token, list_audit, get_settings_env, get_update_info, check_update, install_update,
         list_apps, create_app, get_app, update_app, delete_app, start_app, stop_app, restart_app, app_events,
         get_env, put_env, import_env, export_env,
@@ -1140,7 +1362,7 @@ impl Modify for SecurityAddon {
         systemd_scan, systemd_import,
     ),
     components(schemas(
-        ErrorEnvelope, ErrorBody, AuthResponse, UserInfo, LoginRequest, PasswordChange,
+        ErrorEnvelope, ErrorBody, AuthResponse, UserInfo, UserAccount, UserCreate, UserUpdate, LoginRequest, PasswordChange,
         Meta, Features, MetaDefaults, FirewallInfo, FirewallCommand,
         AppSummary, AppDetail, AppCreate, AppUpdate, RuntimeStatus, Limits, FeatureNote, EnvItem, EnvImport, AppEnvUpdate, EnvVar,
         AppState, ProxyMode, HealthType, RestartPolicy, DesiredState, SourceType,

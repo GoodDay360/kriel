@@ -9,6 +9,7 @@ import { Button, Card, CopyButton, EmptyState, ErrorBox, Skeleton, StateChip } f
 import { confirmDialog } from "../lib/confirm";
 import { toast, toastError } from "../lib/toast";
 import { location, navigateToApp } from "../lib/location";
+import { can } from "../lib/session";
 import { APP_TABS, type AppTab } from "../lib/router";
 import { OverviewTab } from "./app-tabs/OverviewTab";
 import { MetricsTab } from "./app-tabs/MetricsTab";
@@ -42,6 +43,12 @@ export function AppDetailPage(props: { id: string }): any {
   });
 
   const tab = () => activeTab();
+  const visibleTabs = () =>
+    TAB_DEFS.filter((t) => {
+      if (t.id === "deploys") return can("can_manage_services");
+      if (t.id === "settings") return can("can_manage_services") || can("can_delete_services");
+      return true;
+    });
 
   // Keep the memo in sync with location changes.
   // (Router location is the single source of truth; navigateToApp updates it.)
@@ -215,27 +222,29 @@ export function AppDetailPage(props: { id: string }): any {
                 </div>
 
                 <div class="flex flex-wrap items-center gap-2">
-                  <Show
-                    when={!isStopped()}
-                    fallback={
-                      <Button variant="primary" icon="play" loading={startMut.isPending} disabled={busy()} onClick={() => startMut.mutate()}>
-                        Start
+                  <Show when={can("can_manage_services")}>
+                    <Show
+                      when={!isStopped()}
+                      fallback={
+                        <Button variant="primary" icon="play" loading={startMut.isPending} disabled={busy()} onClick={() => startMut.mutate()}>
+                          Start
+                        </Button>
+                      }
+                    >
+                      <Button icon="stop" loading={stopMut.isPending} disabled={busy()} onClick={() => void confirmStop()}>
+                        Stop
                       </Button>
-                    }
-                  >
-                    <Button icon="stop" loading={stopMut.isPending} disabled={busy()} onClick={() => void confirmStop()}>
-                      Stop
-                    </Button>
-                    <Button variant="soft" icon="restart" loading={restartMut.isPending} disabled={busy()} onClick={() => restartMut.mutate()}>
-                      Restart
-                    </Button>
+                      <Button variant="soft" icon="restart" loading={restartMut.isPending} disabled={busy()} onClick={() => restartMut.mutate()}>
+                        Restart
+                      </Button>
+                    </Show>
                   </Show>
                 </div>
               </div>
             </div>
 
             <div class="tabs-list mb-4" role="tablist" aria-label="App sections">
-              <For each={TAB_DEFS}>
+              <For each={visibleTabs()}>
                 {(t) => (
                   <button
                     ref={(el) => {

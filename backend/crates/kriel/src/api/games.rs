@@ -1,4 +1,4 @@
-use std::sync::Arc;
+﻿use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
@@ -19,7 +19,7 @@ use crate::game_mods;
 use crate::models::*;
 use crate::state::AppState as ServerState;
 
-use super::{require_admin, ApiJson, AuthCtx};
+use super::{require_admin, require_delete_services, require_manage_game_files, require_manage_services, ApiJson, AuthCtx};
 
 #[derive(Deserialize, Default)]
 pub struct PathQuery {
@@ -107,7 +107,7 @@ async fn list_games(State(state): State<Arc<ServerState>>, auth: AuthCtx) -> Res
 }
 
 async fn create_game(State(state): State<Arc<ServerState>>, auth: AuthCtx, ApiJson(req): ApiJson<GameCreate>) -> Result<(StatusCode, Json<GameServerDetail>), ApiError> {
-    require_admin(&auth)?;
+    require_manage_services(&auth)?;
     let detail = game::create(&state, req, &auth.actor).await?;
     Ok((StatusCode::CREATED, Json(detail)))
 }
@@ -123,12 +123,25 @@ async fn update_game(
     auth: AuthCtx,
     ApiJson(req): ApiJson<GameUpdate>,
 ) -> Result<Json<GameServerDetail>, ApiError> {
-    require_admin(&auth)?;
+    let backup_only = req.name.is_none()
+        && req.memory_mb.is_none()
+        && req.xms_mb.is_none()
+        && req.custom_args.is_none()
+        && req.public_port.is_none()
+        && req.internal_port.is_none()
+        && req.motd.is_none()
+        && req.mc_version.is_none()
+        && req.loader_version.is_none();
+    if backup_only && auth.permissions.can_manage_game_files {
+        require_manage_game_files(&auth)?;
+    } else {
+        require_manage_services(&auth)?;
+    }
     Ok(Json(game::update(&state, &id, req, &auth.actor).await?))
 }
 
 async fn delete_game(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx) -> Result<Json<serde_json::Value>, ApiError> {
-    require_admin(&auth)?;
+    require_delete_services(&auth)?;
     game::delete(&state, &id, &auth.actor).await?;
     Ok(Json(serde_json::json!({})))
 }
@@ -146,7 +159,7 @@ async fn ensure_installed(state: &ServerState, id: &str) -> Result<(), ApiError>
 }
 
 async fn start_game(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx) -> Result<Json<GameServerDetail>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_services(&auth)?;
     ensure_installed(&state, &id).await?;
     state.manager.start_app(&id).await?;
     state.audit(&auth.actor, "game.started", &id, "");
@@ -154,14 +167,14 @@ async fn start_game(State(state): State<Arc<ServerState>>, Path(id): Path<String
 }
 
 async fn stop_game(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx) -> Result<Json<GameServerDetail>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_services(&auth)?;
     state.manager.stop_app(&id).await?;
     state.audit(&auth.actor, "game.stopped", &id, "");
     Ok(Json(game::detail(&state, &id)?))
 }
 
 async fn restart_game(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx) -> Result<Json<GameServerDetail>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_services(&auth)?;
     ensure_installed(&state, &id).await?;
     state.manager.restart_app(&id).await?;
     state.audit(&auth.actor, "game.restarted", &id, "");
@@ -169,7 +182,7 @@ async fn restart_game(State(state): State<Arc<ServerState>>, Path(id): Path<Stri
 }
 
 async fn kill_game(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx) -> Result<Json<GameServerDetail>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_services(&auth)?;
     state.db.get_game(&id)?.ok_or_else(|| ApiError::not_found("game server not found"))?;
     state.manager.kill_app(&id).await?;
     state.audit(&auth.actor, "game.killed", &id, "");
@@ -177,12 +190,12 @@ async fn kill_game(State(state): State<Arc<ServerState>>, Path(id): Path<String>
 }
 
 async fn update_horizon(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx) -> Result<Json<GameServerDetail>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_services(&auth)?;
     Ok(Json(game::start_horizon_update(&state, &id, &auth.actor).await?))
 }
 
 async fn send_console(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx, ApiJson(req): ApiJson<ConsoleCommand>) -> Result<Json<serde_json::Value>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_services(&auth)?;
     game::send_console(&state, &id, &req.command).await?;
     Ok(Json(serde_json::json!({})))
 }
@@ -190,26 +203,26 @@ async fn send_console(State(state): State<Arc<ServerState>>, Path(id): Path<Stri
 // ---------------- mods ----------------
 
 async fn list_mods(State(state): State<Arc<ServerState>>, Path(id): Path<String>, Query(q): Query<ModsQuery>, auth: AuthCtx) -> Result<Json<Vec<GameModInfo>>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_game_files(&auth)?;
     let check = matches!(q.check.as_deref().map(str::trim), Some("1") | Some("true") | Some("yes"));
     Ok(Json(game_mods::list(&state, &id, check).await?))
 }
 
 async fn search_mods(State(state): State<Arc<ServerState>>, Path(id): Path<String>, Query(q): Query<ModSearchQuery>, auth: AuthCtx) -> Result<Json<ModSearchResponse>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_game_files(&auth)?;
     let all = matches!(q.all.as_deref().map(str::trim), Some("1") | Some("true") | Some("yes"));
     Ok(Json(game_mods::search(&state, &id, q.q.as_deref().unwrap_or(""), q.limit.unwrap_or(20), all).await?))
 }
 
 async fn install_mod(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx, ApiJson(req): ApiJson<ModInstallRequest>) -> Result<(StatusCode, Json<GameModInfo>), ApiError> {
-    require_admin(&auth)?;
+    require_manage_game_files(&auth)?;
     let info = game_mods::install(&state, &id, &req.project_id).await?;
     state.audit(&auth.actor, "game.mod_installed", &id, &format!("project={} version={} file={}", info.project_id, info.version_number, info.filename));
     Ok((StatusCode::CREATED, Json(info)))
 }
 
 async fn update_mods(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx, ApiJson(req): ApiJson<ModUpdateRequest>) -> Result<Json<ModsUpdateResponse>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_game_files(&auth)?;
     let explicit = req.project_ids.is_some();
     let resp = game_mods::update_mods(&state, &id, req.project_ids, !explicit).await?;
     state.audit(&auth.actor, "game.mods_updated", &id, &format!("updated={:?} failed={}", resp.updated, resp.failed.len()));
@@ -217,26 +230,26 @@ async fn update_mods(State(state): State<Arc<ServerState>>, Path(id): Path<Strin
 }
 
 async fn delete_mod(State(state): State<Arc<ServerState>>, Path((id, project_id)): Path<(String, String)>, auth: AuthCtx) -> Result<Json<serde_json::Value>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_game_files(&auth)?;
     game_mods::delete_mod(&state, &id, &project_id)?;
     state.audit(&auth.actor, "game.mod_deleted", &id, &format!("project={project_id}"));
     Ok(Json(serde_json::json!({})))
 }
 
 async fn patch_mod(State(state): State<Arc<ServerState>>, Path((id, project_id)): Path<(String, String)>, auth: AuthCtx, ApiJson(req): ApiJson<ModAutoUpdate>) -> Result<Json<GameModInfo>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_game_files(&auth)?;
     Ok(Json(game_mods::set_auto_update(&state, &id, &project_id, req.auto_update).await?))
 }
 
 // ---------------- files ----------------
 
 async fn list_files(State(state): State<Arc<ServerState>>, Path(id): Path<String>, Query(q): Query<PathQuery>, auth: AuthCtx) -> Result<Json<GameFileListing>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_game_files(&auth)?;
     Ok(Json(game_files::list_files(&state, &id, q.path.as_deref().unwrap_or(""))?))
 }
 
 async fn read_file(State(state): State<Arc<ServerState>>, Path(id): Path<String>, Query(q): Query<PathQuery>, auth: AuthCtx) -> Result<Json<GameFileRead>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_game_files(&auth)?;
     let p = q.path.as_deref().unwrap_or("");
     if p.trim().is_empty() {
         return Err(ApiError::validation("path is required"));
@@ -251,7 +264,7 @@ async fn read_file(State(state): State<Arc<ServerState>>, Path(id): Path<String>
 }
 
 async fn write_file(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx, ApiJson(req): ApiJson<GameFileWrite>) -> Result<Json<GameFileActionResponse>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_game_files(&auth)?;
     let st = state.clone();
     let id2 = id.clone();
     let res = tokio::task::spawn_blocking(move || game_files::write_file(&st, &id2, &req.path, &req.content))
@@ -262,7 +275,7 @@ async fn write_file(State(state): State<Arc<ServerState>>, Path(id): Path<String
 }
 
 async fn mkdir(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx, ApiJson(req): ApiJson<GameFilePath>) -> Result<Json<GameFileActionResponse>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_game_files(&auth)?;
     let st = state.clone();
     let id2 = id.clone();
     let res = tokio::task::spawn_blocking(move || game_files::make_dir(&st, &id2, &req.path))
@@ -273,7 +286,7 @@ async fn mkdir(State(state): State<Arc<ServerState>>, Path(id): Path<String>, au
 }
 
 async fn rename_file(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx, ApiJson(req): ApiJson<GameFileRename>) -> Result<Json<GameFileActionResponse>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_game_files(&auth)?;
     let st = state.clone();
     let id2 = id.clone();
     let from_log = req.from.clone();
@@ -285,7 +298,7 @@ async fn rename_file(State(state): State<Arc<ServerState>>, Path(id): Path<Strin
 }
 
 async fn delete_file(State(state): State<Arc<ServerState>>, Path(id): Path<String>, Query(q): Query<PathQuery>, auth: AuthCtx) -> Result<Json<GameFileActionResponse>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_game_files(&auth)?;
     let p = q.path.clone().unwrap_or_default();
     if p.trim().is_empty() {
         return Err(ApiError::validation("path is required"));
@@ -300,7 +313,7 @@ async fn delete_file(State(state): State<Arc<ServerState>>, Path(id): Path<Strin
 }
 
 async fn extract_file(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx, ApiJson(req): ApiJson<GameFileExtract>) -> Result<Json<GameFileActionResponse>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_game_files(&auth)?;
     let st = state.clone();
     let id2 = id.clone();
     let res = tokio::task::spawn_blocking(move || game_files::extract_archive(&st, &id2, &req.path, req.target.as_deref()))
@@ -311,7 +324,7 @@ async fn extract_file(State(state): State<Arc<ServerState>>, Path(id): Path<Stri
 }
 
 async fn download_file(State(state): State<Arc<ServerState>>, Path(id): Path<String>, Query(q): Query<PathQuery>, auth: AuthCtx) -> Result<Response, ApiError> {
-    require_admin(&auth)?;
+    require_manage_game_files(&auth)?;
     let p = q.path.clone().unwrap_or_default();
     if p.trim().is_empty() {
         return Err(ApiError::validation("path is required"));
@@ -362,7 +375,7 @@ async fn upload_file(
     auth: AuthCtx,
     req: Request,
 ) -> Result<Json<GameFileActionResponse>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_game_files(&auth)?;
     let filename = q.filename.as_deref().unwrap_or("").trim();
     if filename.is_empty() {
         return Err(ApiError::validation("filename query parameter is required"));
@@ -423,7 +436,7 @@ async fn upload_world(
     auth: AuthCtx,
     req: Request,
 ) -> Result<Json<GameFileActionResponse>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_game_files(&auth)?;
     let (game, app) = game::load_pair(&state, &id)?;
     if game.install_state != "ready" {
         return Err(ApiError::validation("wait for the server installation to finish before uploading a world"));
@@ -503,25 +516,25 @@ async fn upload_world(
 // ---------------- backups ----------------
 
 async fn list_backups(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx) -> Result<Json<GameBackupsResponse>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_game_files(&auth)?;
     Ok(Json(game_backup::list(&state, &id)?))
 }
 
 async fn run_backup(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx) -> Result<Json<GameBackupsResponse>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_game_files(&auth)?;
     let resp = game_backup::run(state.clone(), &id, &auth.actor, false).await?;
     Ok(Json(resp))
 }
 
 async fn delete_backup(State(state): State<Arc<ServerState>>, Path((id, filename)): Path<(String, String)>, auth: AuthCtx) -> Result<Json<serde_json::Value>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_game_files(&auth)?;
     game_backup::delete_backup(&state, &id, &filename)?;
     state.audit(&auth.actor, "game.backup_deleted", &id, &format!("filename={filename}"));
     Ok(Json(serde_json::json!({})))
 }
 
 async fn download_backup(State(state): State<Arc<ServerState>>, Path((id, filename)): Path<(String, String)>, auth: AuthCtx) -> Result<Response, ApiError> {
-    require_admin(&auth)?;
+    require_manage_game_files(&auth)?;
     let path = game_backup::backup_file_path(&state, &id, &filename)?;
     let meta = tokio::fs::metadata(&path).await.map_err(|e| ApiError::internal(format!("cannot read backup metadata: {e}")))?;
     let file = tokio::fs::File::open(&path).await.map_err(|e| ApiError::internal(format!("cannot open backup: {e}")))?;
@@ -547,7 +560,7 @@ async fn upload_mod(
     auth: AuthCtx,
     req: Request,
 ) -> Result<(StatusCode, Json<GameModInfo>), ApiError> {
-    require_admin(&auth)?;
+    require_manage_game_files(&auth)?;
     let (game_rec, _) = game::load_pair(&state, &id)?;
     let mut filename = game_mods::validate_local_mod_name(&game_rec.loader, q.name.as_deref().unwrap_or(""))?;
     let mods_dir = game_mods::mods_dir_for(&state, &id)?;

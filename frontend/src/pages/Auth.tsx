@@ -60,7 +60,7 @@ export function LoginPage(props: { onDone: (resp: AuthResponse) => void }): any 
   };
 
   return (
-    <AuthShell title="Sign in" subtitle="Use the administrator account configured for this Kriel instance.">
+    <AuthShell title="Sign in" subtitle="Use your Kriel account. Sub-users sign in with the username and password your admin gave you.">
       <form onSubmit={submit} class="flex flex-col gap-3.5" noValidate>
         <Field label="Username" for="login-username">
           <input

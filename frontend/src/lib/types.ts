@@ -24,9 +24,27 @@ export interface ErrorEnvelope {
   };
 }
 
-export interface User {
-  username: string;
+export interface UserPermissions {
+  can_manage_users: boolean;
+  can_delete_services: boolean;
+  can_manage_services: boolean;
+  can_manage_game_files: boolean;
+  can_manage_tokens: boolean;
+  can_manage_system: boolean;
 }
+
+export interface User extends UserPermissions {
+  username: string;
+  role: "admin" | "subuser";
+}
+
+export interface UserAccount extends User {
+  created_at: number;
+}
+
+export type UserUpdate = Partial<UserPermissions> & {
+  password?: string;
+};
 
 export interface AuthResponse {
   user: User;

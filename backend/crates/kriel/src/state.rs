@@ -66,7 +66,7 @@ impl AppState {
         if user_count == 0 {
             if let Some(pw) = &config.admin_password {
                 let hash = hash_password(pw).map_err(|e| format!("cannot hash KRIEL_ADMIN_PASSWORD: {e}"))?;
-                db.create_user(&config.admin_user, &hash).map_err(|e| e.to_string())?;
+                db.create_user(&config.admin_user, &hash, "admin", &UserPermissions::all()).map_err(|e| e.to_string())?;
                 tracing::info!("created initial admin account '{}' from KRIEL_ADMIN_PASSWORD; remove that variable from backend/.env", config.admin_user);
             } else {
                 tracing::info!("no admin account exists yet; open the dashboard to finish first-run setup");

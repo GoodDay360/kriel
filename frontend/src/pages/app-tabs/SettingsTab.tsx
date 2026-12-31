@@ -3,7 +3,7 @@ import { createMutation, type QueryClient } from "@tanstack/solid-query";
 import { deleteApp, patchApp } from "../../lib/endpoints";
 import { errorMessage } from "../../lib/api";
 import type { AppDetail, AppUpdate, HealthType, ProxyMode, RestartPolicy } from "../../lib/types";
-import { meta } from "../../lib/session";
+import { can, meta } from "../../lib/session";
 import { confirmDialog } from "../../lib/confirm";
 import { toast, toastError } from "../../lib/toast";
 import { navigate } from "../../lib/location";
@@ -229,6 +229,7 @@ export function SettingsTab(props: { app: AppDetail; qc: QueryClient }): any {
         </div>
       </Show>
 
+      <Show when={can("can_manage_services")}>
       <form onSubmit={onSubmit} class="flex flex-col gap-3.5" novalidate>
         <Card>
           <CardHeader>
@@ -572,9 +573,13 @@ export function SettingsTab(props: { app: AppDetail; qc: QueryClient }): any {
           </div>
         </Card>
       </form>
+      </Show>
 
-      <EnvEditor app={props.app} />
+      <Show when={can("can_manage_services")}>
+        <EnvEditor app={props.app} />
+      </Show>
 
+      <Show when={can("can_delete_services")}>
       <Card>
         <CardHeader>
           <div class="card-title" style={{ color: "var(--ctp-red)" }}>
@@ -594,6 +599,7 @@ export function SettingsTab(props: { app: AppDetail; qc: QueryClient }): any {
           </Button>
         </div>
       </Card>
+      </Show>
     </div>
   );
 }

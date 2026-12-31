@@ -1681,3 +1681,175 @@ async fn sigint_shutdown_closes_open_sse_streams_and_exits() {
     .await;
     assert!(ended.is_ok(), "SSE stream did not end after shutdown");
 }
+
+// ============================================================================
+// Test 9: Sub-users and per-user permissions.
+// ============================================================================
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn subuser_permissions_and_management() {
+    async fn call(
+        client: &reqwest::Client,
+        base: &str,
+        csrf: &str,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let mut rb = client.request(method.clone(), format!("{base}{path}"));
+        if let Some(b) = body {
+            rb = rb.json(&b);
+        }
+        if matches!(method, reqwest::Method::POST | reqwest::Method::PUT | reqwest::Method::PATCH | reqwest::Method::DELETE) {
+            rb = rb.header("X-CSRF-Token", csrf);
+        }
+        let resp = rb.send().await.expect("subuser request");
+        let status = resp.status();
+        let text = resp.text().await.unwrap();
+        (status, serde_json::from_str(&text).unwrap_or(Value::String(text)))
+    }
+
+    let s = TestServer::start(&[]).await;
+
+    // Admin creates a sub-user without delete permission and without user management.
+    let (st, created) = s
+        .post(
+            "/api/users",
+            json!({
+                "username": "helper",
+                "password": "helper-password-123",
+                "can_manage_users": false,
+                "can_delete_services": false,
+            }),
+        )
+        .await;
+    assert!(st.is_success(), "create sub-user failed: {st} {created}");
+    assert_eq!(created["role"], "subuser");
+    assert_eq!(created["can_manage_users"], false);
+    assert_eq!(created["can_delete_services"], false);
+    assert_eq!(created["can_manage_services"], true);
+    assert_eq!(created["can_manage_game_files"], true);
+
+    // Sub-user signs in with their own session.
+    let jar = Arc::new(reqwest::cookie::Jar::default());
+    let hclient = reqwest::Client::builder()
+        .cookie_provider(jar)
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+        .unwrap();
+    let resp = hclient
+        .post(format!("{}/api/auth/login", s.base))
+        .json(&json!({"username": "helper", "password": "helper-password-123"}))
+        .send()
+        .await
+        .unwrap();
+    assert!(resp.status().is_success(), "sub-user login failed: {}", resp.status());
+    let login: Value = resp.json().await.unwrap();
+    assert_eq!(login["user"]["role"], "subuser");
+    assert_eq!(login["user"]["can_delete_services"], false);
+    let hcsrf = login["csrf_token"].as_str().unwrap().to_string();
+
+    // Full read access and service creation are allowed.
+    let (st, me) = call(&hclient, &s.base, &hcsrf, reqwest::Method::GET, "/api/auth/me", None).await;
+    assert_eq!(st, StatusCode::OK, "{me}");
+    assert_eq!(me["user"]["username"], "helper");
+    let (st, apps) = call(&hclient, &s.base, &hcsrf, reqwest::Method::GET, "/api/apps", None).await;
+    assert_eq!(st, StatusCode::OK, "{apps}");
+    let (st, app) = call(
+        &hclient,
+        &s.base,
+        &hcsrf,
+        reqwest::Method::POST,
+        "/api/apps",
+        Some(json!({"name": "helper-app"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "sub-user should create apps: {app}");
+    let app_id = app["id"].as_str().unwrap().to_string();
+
+    // User management is denied until permission is granted.
+    let (st, body) = call(&hclient, &s.base, &hcsrf, reqwest::Method::GET, "/api/users", None).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"]["code"], "forbidden");
+
+    // Delete service permission is denied.
+    let (st, body) = call(
+        &hclient,
+        &s.base,
+        &hcsrf,
+        reqwest::Method::DELETE,
+        &format!("/api/apps/{app_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "sub-user deleted app without permission: {body}");
+
+    // Admin grants delete permission; sub-user can now delete.
+    let (st, updated) = s.patch("/api/users/helper", json!({"can_delete_services": true})).await;
+    assert!(st.is_success(), "grant delete failed: {st} {updated}");
+    assert_eq!(updated["can_delete_services"], true);
+    let (st, body) = call(
+        &hclient,
+        &s.base,
+        &hcsrf,
+        reqwest::Method::DELETE,
+        &format!("/api/apps/{app_id}"),
+        None,
+    )
+    .await;
+    assert!(st.is_success(), "delete after grant failed: {st} {body}");
+
+    // Admin grants user-management permission; sub-user can manage other sub-users but not admin or self.
+    let (st, updated) = s.patch("/api/users/helper", json!({"can_manage_users": true})).await;
+    assert!(st.is_success(), "grant manage users failed: {st} {updated}");
+    assert_eq!(updated["can_manage_users"], true);
+    let (st, users) = call(&hclient, &s.base, &hcsrf, reqwest::Method::GET, "/api/users", None).await;
+    assert_eq!(st, StatusCode::OK, "{users}");
+    let (st, second) = call(
+        &hclient,
+        &s.base,
+        &hcsrf,
+        reqwest::Method::POST,
+        "/api/users",
+        Some(json!({"username": "second", "password": "second-password-123"})),
+    )
+    .await;
+    assert!(st.is_success(), "sub-user manager should create sub-users: {st} {second}");
+    assert_eq!(second["role"], "subuser");
+    let (st, body) = call(
+        &hclient,
+        &s.base,
+        &hcsrf,
+        reqwest::Method::PATCH,
+        "/api/users/admin",
+        Some(json!({"can_delete_services": false})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "sub-user must not modify admin: {body}");
+    let (st, body) = call(
+        &hclient,
+        &s.base,
+        &hcsrf,
+        reqwest::Method::DELETE,
+        "/api/users/helper",
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "sub-user must not delete self: {body}");
+    let (st, body) = call(
+        &hclient,
+        &s.base,
+        &hcsrf,
+        reqwest::Method::DELETE,
+        "/api/users/second",
+        None,
+    )
+    .await;
+    assert!(st.is_success(), "sub-user manager should delete other sub-user: {st} {body}");
+
+    // Deleting a user revokes their sessions immediately.
+    let (st, _) = s.patch("/api/users/helper", json!({"password": "helper-password-456"})).await;
+    assert!(st.is_success());
+    let (st, body) = call(&hclient, &s.base, &hcsrf, reqwest::Method::GET, "/api/auth/me", None).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED, "password reset should sign the sub-user out: {body}");
+}

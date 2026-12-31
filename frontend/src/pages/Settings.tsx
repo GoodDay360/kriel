@@ -1,23 +1,27 @@
-import { createSignal, For, Show } from "solid-js";
+﻿import { createSignal, For, Show } from "solid-js";
 import { createMutation, createQuery, useQueryClient } from "@tanstack/solid-query";
 import {
   checkUpdate,
   createToken,
+  createUser,
+  deleteUser,
   getAudit,
   getSettingsEnv,
   getTokens,
   getUpdateInfo,
+  getUsers,
   installUpdate,
   postPassword,
   revokeToken,
+  updateUser,
 } from "../lib/endpoints";
 import { errorMessage } from "../lib/api";
-import type { ApiToken, ApiTokenCreated } from "../lib/types";
-import { meta, sessionUser } from "../lib/session";
+import type { ApiToken, ApiTokenCreated, UserAccount, UserPermissions } from "../lib/types";
+import { can, meta, sessionUser } from "../lib/session";
 import { confirmDialog } from "../lib/confirm";
 import { toast, toastError } from "../lib/toast";
 import { PageHeader } from "../components/Layout";
-import { Badge, Button, Card, CardHeader, CopyButton, EmptyState, ErrorBox, Field, Skeleton } from "../components/ui";
+import { Badge, Button, Card, CardHeader, CopyButton, EmptyState, ErrorBox, Field, Modal, Skeleton, Toggle } from "../components/ui";
 import { Icon } from "../components/icons";
 import { ThemePicker } from "../components/ThemePicker";
 import { formatDateTime, timeAgo } from "../lib/format";
@@ -28,6 +32,58 @@ function groupForEnvKey(key: string): string {
   if (/DATA_DIR|ALLOWED_ROOTS|UPLOAD_SIZE|KEEP_RELEASES|METRICS_RETENTION|LOG_RETENTION|LOG_LEVEL|AUTO_UPDATE|UPDATE_INTERVAL|ENV_FILE/.test(k)) return "Storage & runtime";
   if (/SECRET_KEY|ADMIN/.test(k)) return "Security & admin";
   return "Other";
+}
+
+type PermissionKey = keyof UserPermissions;
+
+const PERMISSION_DEFS: { key: PermissionKey; label: string; short: string; description: string }[] = [
+  {
+    key: "can_manage_services",
+    label: "Manage services",
+    short: "services",
+    description: "Create, edit, start, stop, deploy and change app or game settings.",
+  },
+  {
+    key: "can_delete_services",
+    label: "Delete services",
+    short: "delete services",
+    description: "Delete apps and game servers, including their data and releases.",
+  },
+  {
+    key: "can_manage_game_files",
+    label: "Game files, mods and backups",
+    short: "game files",
+    description: "Browse and edit game server files, install mods and manage backups.",
+  },
+  {
+    key: "can_manage_tokens",
+    label: "API tokens",
+    short: "tokens",
+    description: "Create and revoke deploy API tokens.",
+  },
+  {
+    key: "can_manage_system",
+    label: "System settings",
+    short: "system",
+    description: "Kriel updates, backend configuration, audit log and systemd import.",
+  },
+  {
+    key: "can_manage_users",
+    label: "Manage sub-users",
+    short: "sub-users",
+    description: "Add, edit, reset passwords and delete other sub-users.",
+  },
+];
+
+function defaultSubuserPermissions(): UserPermissions {
+  return {
+    can_manage_users: false,
+    can_delete_services: true,
+    can_manage_services: true,
+    can_manage_game_files: true,
+    can_manage_tokens: true,
+    can_manage_system: true,
+  };
 }
 
 function AccountCard(): any {
@@ -132,6 +188,367 @@ function AccountCard(): any {
   );
 }
 
+function UsersCard(): any {
+  const qc = useQueryClient();
+  const usersQ = createQuery(() => ({
+    queryKey: ["users"],
+    queryFn: getUsers,
+  }));
+  const [username, setUsername] = createSignal("");
+  const [password, setPassword] = createSignal("");
+  const [perms, setPerms] = createSignal<UserPermissions>(defaultSubuserPermissions());
+  const [formError, setFormError] = createSignal<string | null>(null);
+  const [editing, setEditing] = createSignal<UserAccount | null>(null);
+  const [editPerms, setEditPerms] = createSignal<UserPermissions>(defaultSubuserPermissions());
+  const [resetTarget, setResetTarget] = createSignal<UserAccount | null>(null);
+  const [resetPassword, setResetPassword] = createSignal("");
+  const [resetError, setResetError] = createSignal<string | null>(null);
+
+  const createMut = createMutation(() => ({
+    mutationFn: () => createUser(username().trim(), password(), perms()),
+    onSuccess: (u) => {
+      setUsername("");
+      setPassword("");
+      setPerms(defaultSubuserPermissions());
+      setFormError(null);
+      toast.success("Sub-user created", `${u.username} can sign in now.`);
+      void qc.invalidateQueries({ queryKey: ["users"] });
+    },
+    onError: (err) => {
+      setFormError(errorMessage(err));
+      toastError(err, "Could not create sub-user");
+    },
+  }));
+
+  const permsMut = createMutation(() => ({
+    mutationFn: (v: { username: string; permissions: UserPermissions }) => updateUser(v.username, v.permissions),
+    onSuccess: (u) => {
+      setEditing(null);
+      toast.success("Permissions saved", `${u.username} has the new permissions.`);
+      void qc.invalidateQueries({ queryKey: ["users"] });
+    },
+    onError: (err) => toastError(err, "Could not update permissions"),
+  }));
+
+  const resetMut = createMutation(() => ({
+    mutationFn: (v: { username: string; password: string }) => updateUser(v.username, { password: v.password }),
+    onSuccess: (u) => {
+      setResetTarget(null);
+      setResetPassword("");
+      setResetError(null);
+      toast.success("Password reset", `${u.username} was signed out everywhere.`);
+      void qc.invalidateQueries({ queryKey: ["users"] });
+    },
+    onError: (err) => {
+      setResetError(errorMessage(err));
+      toastError(err, "Could not reset password");
+    },
+  }));
+
+  const deleteMut = createMutation(() => ({
+    mutationFn: (name: string) => deleteUser(name),
+    onSuccess: () => {
+      toast.success("Sub-user deleted", "Their sessions were signed out.");
+      void qc.invalidateQueries({ queryKey: ["users"] });
+    },
+    onError: (err) => toastError(err, "Could not delete sub-user"),
+  }));
+
+  const submit = (e: Event) => {
+    e.preventDefault();
+    setFormError(null);
+    if (!username().trim()) {
+      setFormError("Enter a username.");
+      return;
+    }
+    if (password().length < 8) {
+      setFormError("Password must be at least 8 characters.");
+      return;
+    }
+    createMut.mutate();
+  };
+
+  const openEdit = (u: UserAccount) => {
+    setEditPerms({
+      can_manage_users: u.can_manage_users,
+      can_delete_services: u.can_delete_services,
+      can_manage_services: u.can_manage_services,
+      can_manage_game_files: u.can_manage_game_files,
+      can_manage_tokens: u.can_manage_tokens,
+      can_manage_system: u.can_manage_system,
+    });
+    setEditing(u);
+  };
+
+  const openReset = (u: UserAccount) => {
+    setResetPassword("");
+    setResetError(null);
+    setResetTarget(u);
+  };
+
+  const submitReset = (e: Event) => {
+    e.preventDefault();
+    const target = resetTarget();
+    if (!target) return;
+    setResetError(null);
+    if (resetPassword().length < 8) {
+      setResetError("Password must be at least 8 characters.");
+      return;
+    }
+    resetMut.mutate({ username: target.username, password: resetPassword() });
+  };
+
+  const askDelete = async (u: UserAccount) => {
+    const ok = await confirmDialog({
+      title: `Delete sub-user "${u.username}"?`,
+      description: "They are signed out immediately and will no longer be able to log in. This cannot be undone.",
+      confirmLabel: "Delete sub-user",
+      danger: true,
+    });
+    if (ok) deleteMut.mutate(u.username);
+  };
+
+  const users = () => usersQ.data ?? [];
+  const isAdmin = (u: UserAccount) => u.role === "admin";
+  const isSelf = (u: UserAccount) => sessionUser()?.username === u.username;
+
+  return (
+    <Card>
+      <CardHeader>
+        <div class="card-title">
+          <Icon name="user" size={15} />
+          Sub-users
+          <Show when={usersQ.data}>
+            <Badge>{users().filter((u) => !isAdmin(u)).length}</Badge>
+          </Show>
+        </div>
+      </CardHeader>
+      <div class="p-4 flex flex-col gap-3.5">
+        <p class="hint">
+          Add accounts for other people and choose what they can do. New sub-users get every permission except managing
+          sub-users.
+        </p>
+
+        <form onSubmit={submit} class="flex flex-col gap-3">
+          <div class="flex flex-wrap items-end gap-2.5">
+            <Field label="Username" for="subuser-name" class="flex-1 min-w-[180px]">
+              <input
+                id="subuser-name"
+                class="input"
+                autocomplete="off"
+                placeholder="friend"
+                value={username()}
+                onInput={(e) => setUsername(e.currentTarget.value)}
+                maxlength="64"
+              />
+            </Field>
+            <Field label="Password" for="subuser-password" class="flex-1 min-w-[180px]" hint="At least 8 characters.">
+              <input
+                id="subuser-password"
+                type="password"
+                class="input"
+                autocomplete="new-password"
+                value={password()}
+                onInput={(e) => setPassword(e.currentTarget.value)}
+              />
+            </Field>
+            <Button type="submit" variant="primary" icon="plus" loading={createMut.isPending} disabled={createMut.isPending}>
+              Add sub-user
+            </Button>
+          </div>
+          <div class="section-label">Permissions</div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            <For each={PERMISSION_DEFS}>
+              {(def) => (
+                <div
+                  class="flex items-start justify-between gap-3 rounded-lg px-3 py-2.5"
+                  style={{ border: "1px solid var(--border)", background: "var(--bg)" }}
+                >
+                  <div class="min-w-0">
+                    <div class="text-[13px] font-medium">{def.label}</div>
+                    <div class="hint text-[11.5px]">{def.description}</div>
+                  </div>
+                  <Toggle
+                    checked={perms()[def.key]}
+                    onChange={(checked) => setPerms((p) => ({ ...p, [def.key]: checked }))}
+                    ariaLabel={`${def.label} permission`}
+                  />
+                </div>
+              )}
+            </For>
+          </div>
+        </form>
+        <Show when={formError()}>
+          <div class="hint" style={{ color: "var(--ctp-red)" }} role="alert">
+            {formError()}
+          </div>
+        </Show>
+
+        <Show when={usersQ.isPending}>
+          <div class="flex flex-col gap-2">
+            <Skeleton style={{ height: "34px" }} />
+            <Skeleton style={{ height: "34px" }} />
+          </div>
+        </Show>
+        <Show when={usersQ.isError}>
+          <ErrorBox message={errorMessage(usersQ.error)} onRetry={() => void usersQ.refetch()} />
+        </Show>
+        <Show when={users().length > 0}>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>User</th>
+                  <th>Role</th>
+                  <th>Permissions</th>
+                  <th>Created</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                <For each={users()}>
+                  {(u) => (
+                    <tr>
+                      <td class="font-medium">
+                        {u.username}
+                        <Show when={isSelf(u)}>
+                          {" "}
+                          <Badge tone="accent">you</Badge>
+                        </Show>
+                      </td>
+                      <td>
+                        <Badge tone={isAdmin(u) ? "accent" : "default"}>{isAdmin(u) ? "admin" : "sub-user"}</Badge>
+                      </td>
+                      <td>
+                        <div class="flex flex-wrap gap-1">
+                          <For each={PERMISSION_DEFS.filter((d) => u[d.key])}>
+                            {(def) => <Badge tone="default">{def.short}</Badge>}
+                          </For>
+                          <Show when={PERMISSION_DEFS.every((d) => !u[d.key])}>
+                            <span class="hint">none</span>
+                          </Show>
+                        </div>
+                      </td>
+                      <td class="text-[12.5px] whitespace-nowrap">
+                        {formatDateTime(u.created_at)}
+                        <div class="hint">{timeAgo(u.created_at)}</div>
+                      </td>
+                      <td>
+                        <Show
+                          when={!isAdmin(u) && !isSelf(u)}
+                          fallback={<span class="hint">{isAdmin(u) ? "Protected" : "Use Account"}</span>}
+                        >
+                          <div class="flex flex-wrap gap-1.5">
+                            <Button size="sm" variant="ghost" icon="shield" onClick={() => openEdit(u)}>
+                              Permissions
+                            </Button>
+                            <Button size="sm" variant="ghost" icon="key" onClick={() => openReset(u)}>
+                              Reset password
+                            </Button>
+                            <Button size="sm" variant="danger" icon="trash" onClick={() => void askDelete(u)}>
+                              Delete
+                            </Button>
+                          </div>
+                        </Show>
+                      </td>
+                    </tr>
+                  )}
+                </For>
+              </tbody>
+            </table>
+          </div>
+        </Show>
+      </div>
+
+      <Modal
+        open={editing() !== null}
+        onOpenChange={(open) => {
+          if (!open) setEditing(null);
+        }}
+        title={`Permissions for ${editing()?.username ?? ""}`}
+        description="Choose which parts of Kriel this sub-user can use."
+        size="md"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setEditing(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              loading={permsMut.isPending}
+              disabled={permsMut.isPending || !editing()}
+              onClick={() => {
+                const target = editing();
+                if (target) permsMut.mutate({ username: target.username, permissions: editPerms() });
+              }}
+            >
+              Save permissions
+            </Button>
+          </>
+        }
+      >
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+          <For each={PERMISSION_DEFS}>
+            {(def) => (
+              <div
+                class="flex items-start justify-between gap-3 rounded-lg px-3 py-2.5"
+                style={{ border: "1px solid var(--border)", background: "var(--bg)" }}
+              >
+                <div class="min-w-0">
+                  <div class="text-[13px] font-medium">{def.label}</div>
+                  <div class="hint text-[11.5px]">{def.description}</div>
+                </div>
+                <Toggle
+                  checked={editPerms()[def.key]}
+                  onChange={(checked) => setEditPerms((p) => ({ ...p, [def.key]: checked }))}
+                  ariaLabel={`${def.label} permission`}
+                />
+              </div>
+            )}
+          </For>
+        </div>
+      </Modal>
+
+      <Modal
+        open={resetTarget() !== null}
+        onOpenChange={(open) => {
+          if (!open) setResetTarget(null);
+        }}
+        title={`Reset password for ${resetTarget()?.username ?? ""}`}
+        description="They will be signed out everywhere and must use the new password."
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setResetTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              loading={resetMut.isPending}
+              disabled={resetMut.isPending}
+              onClick={(e) => submitReset(e)}
+            >
+              Reset password
+            </Button>
+          </>
+        }
+      >
+        <form onSubmit={submitReset} class="flex flex-col gap-2">
+          <Field label="New password" for="subuser-reset-password" hint="At least 8 characters." error={resetError()}>
+            <input
+              id="subuser-reset-password"
+              type="password"
+              class="input"
+              autocomplete="new-password"
+              value={resetPassword()}
+              onInput={(e) => setResetPassword(e.currentTarget.value)}
+            />
+          </Field>
+        </form>
+      </Modal>
+    </Card>
+  );
+}
 function TokensCard(): any {
   const qc = useQueryClient();
   const tokensQ = createQuery(() => ({
@@ -178,7 +595,7 @@ function TokensCard(): any {
   const askRevoke = async (t: ApiToken) => {
     const ok = await confirmDialog({
       title: `Revoke token "${t.name}"?`,
-      description: `Any automation using ${t.token_prefix}… will immediately lose access. This cannot be undone.`,
+      description: `Any automation using ${t.token_prefix}â€¦ will immediately lose access. This cannot be undone.`,
       confirmLabel: "Revoke token",
       danger: true,
     });
@@ -201,7 +618,7 @@ function TokensCard(): any {
       <div class="p-4 flex flex-col gap-3.5">
         <p class="hint">
           Tokens authenticate CI pipelines and scripts with the <code class="mono">deploy</code> scope (upload, deploy, rollback and read apps). Send them as{" "}
-          <code class="mono">Authorization: Bearer kriel_…</code>.
+          <code class="mono">Authorization: Bearer kriel_â€¦</code>.
         </p>
 
         <Show when={created()}>
@@ -209,7 +626,7 @@ function TokensCard(): any {
             <div class="callout callout-success flex-col gap-2">
               <div class="flex items-center gap-2 font-semibold">
                 <Icon name="check" size={15} />
-                Token “{c().record.name}” created. Copy it now.
+                Token â€œ{c().record.name}â€ created. Copy it now.
               </div>
               <div class="flex items-start gap-1.5">
                 <code class="mono text-[12px] flex-1 break-all rounded px-2 py-1.5" style={{ background: "var(--bg-crust)" }}>
@@ -284,7 +701,7 @@ function TokensCard(): any {
                   {(t) => (
                     <tr>
                       <td class="font-medium">{t.name}</td>
-                      <td class="mono text-[12px]">{t.token_prefix}…</td>
+                      <td class="mono text-[12px]">{t.token_prefix}â€¦</td>
                       <td>
                         <span class="flex flex-wrap gap-1">
                           <For each={t.scopes}>{(s) => <Badge tone="accent">{s}</Badge>}</For>
@@ -434,7 +851,7 @@ function FirewallCard(): any {
           <Icon name="shield" size={15} />
           Firewall setup
         </div>
-        <Badge>{meta()?.features.platform ?? "—"} / {meta()?.features.arch ?? "—"}</Badge>
+        <Badge>{meta()?.features.platform ?? "â€”"} / {meta()?.features.arch ?? "â€”"}</Badge>
       </CardHeader>
       <div class="p-4 flex flex-col gap-3.5">
         <Show when={fw()}>
@@ -762,7 +1179,7 @@ export function SettingsPage(): any {
               <Icon name="palette" size={15} />
               Appearance
             </div>
-            <span class="hint text-[11.5px]">Catppuccin · saved on this device</span>
+            <span class="hint text-[11.5px]">Catppuccin Â· saved on this device</span>
           </CardHeader>
           <div class="p-4">
             <ThemePicker />
@@ -770,18 +1187,30 @@ export function SettingsPage(): any {
         </Card>
 
         <AccountCard />
-        <UpdateCard />
-        <TokensCard />
-        <BackendConfigCard />
+        <Show when={can("can_manage_users")}>
+          <UsersCard />
+        </Show>
+        <Show when={can("can_manage_system")}>
+          <UpdateCard />
+        </Show>
+        <Show when={can("can_manage_tokens")}>
+          <TokensCard />
+        </Show>
+        <Show when={can("can_manage_system")}>
+          <BackendConfigCard />
+        </Show>
         <FirewallCard />
-        <AuditCard />
+        <Show when={can("can_manage_system")}>
+          <AuditCard />
+        </Show>
 
         <div class="flex items-center justify-center gap-2 pt-2 text-[11.5px] hint">
           <span class="mono">Kriel v{meta()?.version ?? "?"}</span>
-          <span>·</span>
+          <span>Â·</span>
           <span>{meta()?.features.platform}/{meta()?.features.arch}</span>
         </div>
       </div>
     </div>
   );
 }
+

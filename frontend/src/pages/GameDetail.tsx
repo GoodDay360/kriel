@@ -9,6 +9,7 @@ import { Badge, Button, Card, CopyButton, EmptyState, ErrorBox, Skeleton, StateC
 import { confirmDialog } from "../lib/confirm";
 import { toast, toastError } from "../lib/toast";
 import { location, navigate } from "../lib/location";
+import { can } from "../lib/session";
 import { GameConsoleTab } from "./game-tabs/ConsoleTab";
 import { GameFilesTab } from "./game-tabs/FilesTab";
 import { GameModsTab } from "./game-tabs/ModsTab";
@@ -54,6 +55,12 @@ export function GameDetailPage(props: { id: string }): any {
     const r = location().route;
     return r.name === "game" ? r.tab : "console";
   });
+  const visibleTabs = () =>
+    GAME_TABS.filter((t) => {
+      if (t.id === "files" || t.id === "mods" || t.id === "backups") return can("can_manage_game_files");
+      if (t.id === "settings") return can("can_manage_services") || can("can_delete_services");
+      return true;
+    });
   const goTab = (tab: GameTab) => {
     navigate(tab === "console" ? `/games/${encodeURIComponent(props.id)}` : `/games/${encodeURIComponent(props.id)}?tab=${tab}`);
   };
@@ -257,7 +264,7 @@ export function GameDetailPage(props: { id: string }): any {
                   </div>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
-                  <Show when={installed()}>
+                  <Show when={installed() && can("can_manage_services")}>
                     <Show
                       when={!stopped()}
                       fallback={
@@ -334,23 +341,25 @@ export function GameDetailPage(props: { id: string }): any {
                       <pre class="mono text-[12px] whitespace-pre-wrap break-all m-0">{detail().install_log || "Waiting for install output…"}</pre>
                     </div>
                   </div>
-                  <div class="flex justify-end">
-                    <Button
-                      variant={detail().install_state === "failed" ? "danger-solid" : "ghost"}
-                      icon="trash"
-                      loading={deleteMut.isPending}
-                      onClick={() => void confirmDeleteFailed()}
-                    >
-                      {detail().install_state === "failed" ? "Delete server" : "Cancel install & delete"}
-                    </Button>
-                  </div>
+                  <Show when={can("can_delete_services")}>
+                    <div class="flex justify-end">
+                      <Button
+                        variant={detail().install_state === "failed" ? "danger-solid" : "ghost"}
+                        icon="trash"
+                        loading={deleteMut.isPending}
+                        onClick={() => void confirmDeleteFailed()}
+                      >
+                        {detail().install_state === "failed" ? "Delete server" : "Cancel install & delete"}
+                      </Button>
+                    </div>
+                  </Show>
                 </div>
               </Card>
             </Show>
 
             <Show when={installed()}>
               <div class="tabs-list mb-4" role="tablist" aria-label="Game server sections">
-                <For each={GAME_TABS}>
+                <For each={visibleTabs()}>
                   {(t) => (
                     <button
                       type="button"

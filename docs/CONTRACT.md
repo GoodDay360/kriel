@@ -51,6 +51,10 @@ CORS headers (when the Origin is allowlisted) are added to *every* response incl
   `GET /api/apps`, `GET /api/apps/{id}`, `GET /api/apps/{id}/deploys`, `GET /api/apps/{id}/deploys/{deploy_id}`,
   `GET /api/apps/{id}/releases`, `GET /api/meta`, `GET /api/health`.
 - Login rate limit: 5 failed attempts per IP per 5 minutes -> 429 with `Retry-After`.
+- The first account is the admin. Admin sessions can do everything and manage sub-users. Sub-users can use the
+  features allowed by their permissions (`can_manage_users`, `can_delete_services`, `can_manage_services`,
+  `can_manage_game_files`, `can_manage_tokens`, `can_manage_system`). Missing permissions return `403 forbidden`.
+  The admin account cannot be edited or deleted through `/api/users`; managers cannot edit or delete themselves.
 
 ### Auth / meta endpoints
 
@@ -63,9 +67,30 @@ CORS headers (when the Origin is allowlisted) are added to *every* response incl
 | POST | `/api/auth/logout` | – | `{}` |
 | GET | `/api/auth/me` | – | `AuthResponse` (401 if not logged in) |
 | POST | `/api/auth/password` | `{current_password,new_password}` | `{}` |
+| GET | `/api/users` | – | `UserAccount[]` (requires `can_manage_users`) |
+| POST | `/api/users` | `UserCreate` | `UserAccount` (creates a sub-user; requires `can_manage_users`) |
+| PATCH | `/api/users/{username}` | `UserUpdate` | `UserAccount` (reset password / change permissions) |
+| DELETE | `/api/users/{username}` | – | `{}` (deletes sub-user and revokes sessions) |
 
 ```
-AuthResponse { user: { username: string }, csrf_token: string }
+UserInfo {
+  username: string, role: "admin"|"subuser",
+  can_manage_users, can_delete_services, can_manage_services,
+  can_manage_game_files, can_manage_tokens, can_manage_system: boolean
+}
+UserAccount extends UserInfo { created_at: number }
+UserCreate {
+  username, password,
+  can_manage_users?: boolean,              // default false
+  can_delete_services?, can_manage_services?,
+  can_manage_game_files?, can_manage_tokens?, can_manage_system?: boolean  // default true
+}
+UserUpdate {
+  password?: string,
+  can_manage_users?, can_delete_services?, can_manage_services?,
+  can_manage_game_files?, can_manage_tokens?, can_manage_system?: boolean
+}
+AuthResponse { user: UserInfo, csrf_token: string }
 Meta {
   version: string, setup_required: boolean, authenticated: boolean,
   features: {
@@ -280,7 +305,7 @@ CLI: `kriel import-systemd [--dir <dir>] [--apply] [--json]`. The dashboard has 
 
 ## SQLite schema (migrations embedded)
 
-`schema_migrations(version, applied_at)`; `meta(key, value)`; `users(username PK, password_hash, created_at)`;
+`schema_migrations(version, applied_at)`; `meta(key, value)`; `users(username PK, password_hash, role, can_manage_users, can_delete_services, can_manage_services, can_manage_game_files, can_manage_tokens, can_manage_system, created_at)`;
 `sessions(token_hash PK, csrf_token, username, created_at, expires_at)`;
 `api_tokens(id PK, name, token_hash UNIQUE, token_prefix, scopes_json, created_at, last_used_at)`;
 `apps(id PK, name UNIQUE, public_port UNIQUE, internal_port UNIQUE, host_bind, proxy_mode, idle_sleep,

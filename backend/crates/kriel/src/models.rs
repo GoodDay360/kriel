@@ -604,9 +604,144 @@ pub struct LoginRequest {
     pub password: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema, PartialEq)]
+pub struct UserPermissions {
+    pub can_manage_users: bool,
+    pub can_delete_services: bool,
+    pub can_manage_services: bool,
+    pub can_manage_game_files: bool,
+    pub can_manage_tokens: bool,
+    pub can_manage_system: bool,
+}
+
+impl UserPermissions {
+    pub fn all() -> Self {
+        UserPermissions {
+            can_manage_users: true,
+            can_delete_services: true,
+            can_manage_services: true,
+            can_manage_game_files: true,
+            can_manage_tokens: true,
+            can_manage_system: true,
+        }
+    }
+    pub fn subuser_default() -> Self {
+        UserPermissions { can_manage_users: false, ..Self::all() }
+    }
+    pub fn none() -> Self {
+        UserPermissions {
+            can_manage_users: false,
+            can_delete_services: false,
+            can_manage_services: false,
+            can_manage_game_files: false,
+            can_manage_tokens: false,
+            can_manage_system: false,
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct UserInfo {
     pub username: String,
+    pub role: String,
+    pub can_manage_users: bool,
+    pub can_delete_services: bool,
+    pub can_manage_services: bool,
+    pub can_manage_game_files: bool,
+    pub can_manage_tokens: bool,
+    pub can_manage_system: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct UserAccount {
+    pub username: String,
+    pub role: String,
+    pub can_manage_users: bool,
+    pub can_delete_services: bool,
+    pub can_manage_services: bool,
+    pub can_manage_game_files: bool,
+    pub can_manage_tokens: bool,
+    pub can_manage_system: bool,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct UserCreate {
+    pub username: String,
+    pub password: String,
+    #[serde(default)]
+    pub can_manage_users: bool,
+    #[serde(default = "default_true")]
+    pub can_delete_services: bool,
+    #[serde(default = "default_true")]
+    pub can_manage_services: bool,
+    #[serde(default = "default_true")]
+    pub can_manage_game_files: bool,
+    #[serde(default = "default_true")]
+    pub can_manage_tokens: bool,
+    #[serde(default = "default_true")]
+    pub can_manage_system: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct UserUpdate {
+    pub password: Option<String>,
+    pub can_manage_users: Option<bool>,
+    pub can_delete_services: Option<bool>,
+    pub can_manage_services: Option<bool>,
+    pub can_manage_game_files: Option<bool>,
+    pub can_manage_tokens: Option<bool>,
+    pub can_manage_system: Option<bool>,
+}
+
+#[derive(Clone, Debug)]
+pub struct UserRecord {
+    pub username: String,
+    pub password_hash: String,
+    pub role: String,
+    pub permissions: UserPermissions,
+    pub created_at: i64,
+}
+
+impl UserRecord {
+    pub fn effective_permissions(&self) -> UserPermissions {
+        if self.role == "admin" {
+            UserPermissions::all()
+        } else {
+            self.permissions.clone()
+        }
+    }
+    pub fn info(&self) -> UserInfo {
+        let p = self.effective_permissions();
+        UserInfo {
+            username: self.username.clone(),
+            role: self.role.clone(),
+            can_manage_users: p.can_manage_users,
+            can_delete_services: p.can_delete_services,
+            can_manage_services: p.can_manage_services,
+            can_manage_game_files: p.can_manage_game_files,
+            can_manage_tokens: p.can_manage_tokens,
+            can_manage_system: p.can_manage_system,
+        }
+    }
+    pub fn account(&self) -> UserAccount {
+        let p = self.effective_permissions();
+        UserAccount {
+            username: self.username.clone(),
+            role: self.role.clone(),
+            can_manage_users: p.can_manage_users,
+            can_delete_services: p.can_delete_services,
+            can_manage_services: p.can_manage_services,
+            can_manage_game_files: p.can_manage_game_files,
+            can_manage_tokens: p.can_manage_tokens,
+            can_manage_system: p.can_manage_system,
+            created_at: self.created_at,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]

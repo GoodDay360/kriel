@@ -40,6 +40,9 @@ import type {
   UpdateInfo,
   UpdateInstallResponse,
   UploadInfo,
+  UserAccount,
+  UserPermissions,
+  UserUpdate,
 } from "./types";
 
 // ---- Auth / meta ----
@@ -53,6 +56,15 @@ export const postLogin = (username: string, password: string) =>
 export const postLogout = () => api.post<Record<string, never>>("/api/auth/logout", {});
 export const postPassword = (current_password: string, new_password: string) =>
   api.post<Record<string, never>>("/api/auth/password", { current_password, new_password });
+
+// ---- Sub-users ----
+export const getUsers = () => api.get<UserAccount[]>("/api/users");
+export const createUser = (username: string, password: string, permissions: UserPermissions) =>
+  api.post<UserAccount>("/api/users", { username, password, ...permissions });
+export const updateUser = (username: string, body: UserUpdate) =>
+  api.patch<UserAccount>(`/api/users/${encodeURIComponent(username)}`, body);
+export const deleteUser = (username: string) =>
+  api.del<Record<string, never>>(`/api/users/${encodeURIComponent(username)}`);
 
 // ---- Apps ----
 export const getApps = () => api.get<AppSummary[]>("/api/apps");

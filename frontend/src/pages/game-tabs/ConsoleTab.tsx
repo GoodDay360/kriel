@@ -3,6 +3,7 @@ import { createMutation, createQuery, useQueryClient } from "@tanstack/solid-que
 import { getLogs, sendGameConsole } from "../../lib/endpoints";
 import type { GameServerDetail } from "../../lib/types";
 import { errorMessage } from "../../lib/api";
+import { can } from "../../lib/session";
 import { toastError } from "../../lib/toast";
 import { Button, Card } from "../../components/ui";
 import { Icon } from "../../components/icons";
@@ -101,11 +102,11 @@ export function GameConsoleTab(props: { game: GameServerDetail; reload: () => vo
               class="input mono-input flex-1 min-w-[220px]"
               placeholder={running() ? "Type a server command (help, list, say hello…)" : "Start the server to send commands"}
               value={command()}
-              disabled={!running() || sendMut.isPending}
+              disabled={!running() || sendMut.isPending || !can("can_manage_services")}
               onInput={(e) => setCommand(e.currentTarget.value)}
               aria-label="Game server console command"
             />
-            <Button type="submit" variant="primary" icon="terminal" loading={sendMut.isPending} disabled={!running() || !command().trim()}>
+            <Button type="submit" variant="primary" icon="terminal" loading={sendMut.isPending} disabled={!running() || !command().trim() || !can("can_manage_services")}>
               Send
             </Button>
           </form>

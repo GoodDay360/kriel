@@ -6,7 +6,7 @@ import { errorMessage } from "../lib/api";
 import { confirmDialog } from "../lib/confirm";
 import { toast, toastError } from "../lib/toast";
 import { liveHost, streamConnected } from "../lib/live";
-import { meta } from "../lib/session";
+import { can, meta } from "../lib/session";
 import { navigate } from "../lib/location";
 import { Link } from "../components/Link";
 import { Icon } from "../components/icons";
@@ -535,10 +535,12 @@ export function OverviewPage(): any {
               />
               {streamConnected() ? "Live" : "Reconnecting"}
             </span>
-            <Link href="/services/new" class="btn btn-primary">
-              <Icon name="plus" size={15} />
-              New service
-            </Link>
+            <Show when={can("can_manage_services")}>
+              <Link href="/services/new" class="btn btn-primary">
+                <Icon name="plus" size={15} />
+                New service
+              </Link>
+            </Show>
           </div>
         }
       />
@@ -566,10 +568,12 @@ export function OverviewPage(): any {
               title="No game servers yet"
               description="Install a Minecraft Java server with Fabric or Easy Horizon. Kriel sets up the server files and adds a console and file browser."
               action={
-                <Link href="/games/new" class="btn btn-primary">
-                  <Icon name="plus" size={15} />
-                  Add a game server
-                </Link>
+                <Show when={can("can_manage_services")}>
+                  <Link href="/games/new" class="btn btn-primary">
+                    <Icon name="plus" size={15} />
+                    Add a game server
+                  </Link>
+                </Show>
               }
             />
           </Card>
@@ -607,12 +611,14 @@ export function OverviewPage(): any {
               title="No app services yet"
               description="Host a binary, archive or existing executable. Each app gets a managed port, a proxy (HTTP, WebSocket, TCP or UDP), logs, metrics and auto-restart."
               action={
-                <div class="flex flex-wrap justify-center gap-2">
-                  <Link href="/services/new" class="btn btn-primary">
-                    <Icon name="plus" size={15} />
-                    Create your first service
-                  </Link>
-                </div>
+                <Show when={can("can_manage_services")}>
+                  <div class="flex flex-wrap justify-center gap-2">
+                    <Link href="/services/new" class="btn btn-primary">
+                      <Icon name="plus" size={15} />
+                      Create your first service
+                    </Link>
+                  </div>
+                </Show>
               }
             />
           </Card>

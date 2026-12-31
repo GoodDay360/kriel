@@ -134,7 +134,23 @@ function mockFetch(input: RequestInfo | URL): Promise<Response> {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   const now = Date.now();
   if (url.includes("/api/meta")) return Promise.resolve(response(meta));
-  if (url.includes("/api/auth/me")) return Promise.resolve(response({ user: { username: "admin" }, csrf_token: "csrf" }));
+  if (url.includes("/api/auth/me"))
+    return Promise.resolve(
+      response({
+        user: {
+          username: "admin",
+          role: "admin",
+          can_manage_users: true,
+          can_delete_services: true,
+          can_manage_services: true,
+          can_manage_game_files: true,
+          can_manage_tokens: true,
+          can_manage_system: true,
+        },
+        csrf_token: "csrf",
+      }),
+    );
+  if (url.includes("/api/users")) return Promise.resolve(response([]));
   if (url.includes("/api/stream")) {
     const host = { ...hostPoint(now), uptime_secs: 1234, app_count: 1, running_count: 1 };
     delete (host as Record<string, unknown>).resolution;

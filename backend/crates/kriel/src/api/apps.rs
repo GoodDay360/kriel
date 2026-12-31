@@ -17,7 +17,7 @@ use crate::platform;
 use crate::proxy;
 use crate::state::AppState as ServerState;
 
-use super::{require_admin, ApiJson, AuthCtx};
+use super::{require_admin, require_delete_services, require_manage_services, ApiJson, AuthCtx};
 
 const MASK: &str = "••••••••";
 
@@ -402,7 +402,7 @@ pub async fn list_apps(State(state): State<Arc<ServerState>>, _auth: AuthCtx) ->
 
 #[utoipa::path(post, path = "/api/apps", request_body = AppCreate, responses((status = 201, body = AppDetail)), security(("session" = [])))]
 pub async fn create_app(State(state): State<Arc<ServerState>>, auth: AuthCtx, ApiJson(input): ApiJson<AppCreate>) -> Result<(StatusCode, Json<AppDetail>), ApiError> {
-    require_admin(&auth)?;
+    require_manage_services(&auth)?;
     let app = create_app_core(&state, input, &auth.actor).await?;
     Ok((StatusCode::CREATED, Json(state.manager.app_detail(&state, &app))))
 }
@@ -529,7 +529,7 @@ pub(crate) fn validate_update(state: &ServerState, old: &AppRecord, upd: &AppUpd
 
 #[utoipa::path(patch, path = "/api/apps/{id}", params(("id" = String, Path, description = "app id")), request_body = AppUpdate, responses((status = 200, body = AppDetail)), security(("session" = [])))]
 pub async fn update_app(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx, ApiJson(upd): ApiJson<AppUpdate>) -> Result<Json<AppDetail>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_services(&auth)?;
     let old = ensure_plain_app(&state, &id)?;
     let new = validate_update(&state, &old, &upd)?;
     let process_changed = old.internal_port != new.internal_port
@@ -548,7 +548,7 @@ pub async fn update_app(State(state): State<Arc<ServerState>>, Path(id): Path<St
 
 #[utoipa::path(delete, path = "/api/apps/{id}", params(("id" = String, Path, description = "app id")), responses((status = 200, body = Object)), security(("session" = [])))]
 pub async fn delete_app(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx) -> Result<Json<serde_json::Value>, ApiError> {
-    require_admin(&auth)?;
+    require_delete_services(&auth)?;
     let app = ensure_plain_app(&state, &id)?;
     state.manager.remove_app_runtime(&id).await;
     state.db.delete_app(&id)?;
@@ -565,7 +565,7 @@ pub async fn delete_app(State(state): State<Arc<ServerState>>, Path(id): Path<St
 }
 
 async fn lifecycle(state: Arc<ServerState>, auth: AuthCtx, id: String, action: &str) -> Result<Json<AppDetail>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_services(&auth)?;
     let app = ensure_plain_app(&state, &id)?;
     match action {
         "start" => state.manager.start_app(&id).await?,
@@ -657,7 +657,7 @@ pub async fn get_env(State(state): State<Arc<ServerState>>, Path(id): Path<Strin
     let app = state.db.get_app(&id)?.ok_or_else(|| ApiError::not_found("app not found"))?;
     let reveal = matches!(q.reveal.as_deref().map(str::trim), Some("true") | Some("1") | Some("yes"));
     if reveal {
-        require_admin(&auth)?;
+        require_manage_services(&auth)?;
         state.audit(&auth.actor, "env.revealed", &app.name, "revealed plaintext secret environment variables via GET /env?reveal=true");
         Ok(Json(list_env_impl(&state, &app, true)?))
     } else {
@@ -667,7 +667,7 @@ pub async fn get_env(State(state): State<Arc<ServerState>>, Path(id): Path<Strin
 
 #[utoipa::path(put, path = "/api/apps/{id}/env", params(("id" = String, Path, description = "app id")), request_body = AppEnvUpdate, responses((status = 200, body = Vec<EnvVar>)), security(("session" = [])))]
 pub async fn put_env(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx, ApiJson(body): ApiJson<AppEnvUpdate>) -> Result<Json<Vec<EnvVar>>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_services(&auth)?;
     let app = state.db.get_app(&id)?.ok_or_else(|| ApiError::not_found("app not found"))?;
     let old: BTreeMap<String, String> = state.db.get_app_env(&id)?.into_iter().map(|(k, enc, _)| (k, enc)).collect();
     let mut items = validate_env_items(&body.items)?;
@@ -690,7 +690,7 @@ pub async fn put_env(State(state): State<Arc<ServerState>>, Path(id): Path<Strin
 
 #[utoipa::path(post, path = "/api/apps/{id}/env/import", params(("id" = String, Path, description = "app id")), request_body = EnvImport, responses((status = 200, body = Vec<EnvVar>)), security(("session" = [])))]
 pub async fn import_env(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx, ApiJson(body): ApiJson<EnvImport>) -> Result<Json<Vec<EnvVar>>, ApiError> {
-    require_admin(&auth)?;
+    require_manage_services(&auth)?;
     let app = state.db.get_app(&id)?.ok_or_else(|| ApiError::not_found("app not found"))?;
     let parsed: Vec<(String, String)> = dotenvy::from_read_iter(body.content.as_bytes())
         .collect::<Result<Vec<_>, _>>()

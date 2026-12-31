@@ -6,7 +6,7 @@ import { confirmDialog } from "../../lib/confirm";
 import { navigate } from "../../lib/location";
 import { toast, toastError } from "../../lib/toast";
 import { formatDateTime, isValidAppName } from "../../lib/format";
-import { meta } from "../../lib/session";
+import { can, meta } from "../../lib/session";
 import { Badge, Button, Card, Field } from "../../components/ui";
 import { Icon } from "../../components/icons";
 
@@ -398,15 +398,17 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
                     server stops first and starts again automatically if it was running.
                   </div>
                 </div>
-                <Button
-                  variant="soft"
-                  icon="download"
-                  loading={updateHorizonMut.isPending || horizonRunning()}
-                  disabled={updateHorizonMut.isPending || horizonRunning()}
-                  onClick={() => void confirmHorizonUpdate()}
-                >
-                  {horizonRunning() ? "Updating Easy Horizon..." : "Update Easy Horizon Server"}
-                </Button>
+                <Show when={can("can_manage_services")}>
+                  <Button
+                    variant="soft"
+                    icon="download"
+                    loading={updateHorizonMut.isPending || horizonRunning()}
+                    disabled={updateHorizonMut.isPending || horizonRunning()}
+                    onClick={() => void confirmHorizonUpdate()}
+                  >
+                    {horizonRunning() ? "Updating Easy Horizon..." : "Update Easy Horizon Server"}
+                  </Button>
+                </Show>
               </div>
               <Show when={horizonStatus()?.message}>
                 <div
@@ -424,18 +426,20 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
               </Show>
             </div>
           </Show>
-          <div class="flex justify-end">
-            <Button
-              variant="primary"
-              icon="check"
-              loading={saveMut.isPending}
-              onClick={() => {
-                if (validate()) saveMut.mutate();
-              }}
-            >
-              Save changes
-            </Button>
-          </div>
+          <Show when={can("can_manage_services")}>
+            <div class="flex justify-end">
+              <Button
+                variant="primary"
+                icon="check"
+                loading={saveMut.isPending}
+                onClick={() => {
+                  if (validate()) saveMut.mutate();
+                }}
+              >
+                Save changes
+              </Button>
+            </div>
+          </Show>
         </div>
       </Card>
 
@@ -480,22 +484,24 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
         </div>
       </Card>
 
-      <Card style={{ "border-color": "color-mix(in srgb, var(--ctp-red) 35%, var(--border))" }}>
-        <div class="card-header">
-          <div class="card-title" style={{ color: "var(--ctp-red)" }}>
-            <Icon name="alert" size={15} /> Danger zone
+      <Show when={can("can_delete_services")}>
+        <Card style={{ "border-color": "color-mix(in srgb, var(--ctp-red) 35%, var(--border))" }}>
+          <div class="card-header">
+            <div class="card-title" style={{ color: "var(--ctp-red)" }}>
+              <Icon name="alert" size={15} /> Danger zone
+            </div>
           </div>
-        </div>
-        <div class="p-4 flex flex-wrap items-center justify-between gap-3">
-          <div class="min-w-0">
-            <div class="font-semibold text-[13px]">Delete this game server</div>
-            <div class="hint mt-0.5">Stops the server and removes its folder, worlds, jars, mods and database records.</div>
+          <div class="p-4 flex flex-wrap items-center justify-between gap-3">
+            <div class="min-w-0">
+              <div class="font-semibold text-[13px]">Delete this game server</div>
+              <div class="hint mt-0.5">Stops the server and removes its folder, worlds, jars, mods and database records.</div>
+            </div>
+            <Button variant="danger-solid" icon="trash" loading={deleteMut.isPending} disabled={deleteMut.isPending} onClick={() => void confirmDelete()}>
+              Delete server
+            </Button>
           </div>
-          <Button variant="danger-solid" icon="trash" loading={deleteMut.isPending} disabled={deleteMut.isPending} onClick={() => void confirmDelete()}>
-            Delete server
-          </Button>
-        </div>
-      </Card>
+        </Card>
+      </Show>
     </div>
   );
 }
