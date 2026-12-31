@@ -486,6 +486,15 @@ button:disabled,
   line-height: 1.5;
   resize: vertical;
   min-height: 90px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.file-editor-textarea {
+  height: min(58vh, 520px);
+  min-height: 220px;
+  resize: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .input.mono-input,
 .textarea.mono-input,

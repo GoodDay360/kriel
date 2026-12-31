@@ -479,6 +479,7 @@ export interface McVersionsResponse {
 export interface EasyHorizonVersionInfo {
   version: string;
   latest_release: string;
+  releases: string[];
 }
 
 export interface EasyHorizonVersionsResponse {

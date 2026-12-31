@@ -1013,6 +1013,8 @@ pub struct McVersionsResponse {
 pub struct EasyHorizonVersionInfo {
     pub version: String,
     pub latest_release: String,
+    #[serde(default)]
+    pub releases: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]

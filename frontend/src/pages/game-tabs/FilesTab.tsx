@@ -396,10 +396,11 @@ export function GameFilesTab(props: { gameId: string }): any {
         </Show>
         <Show when={!editLoading()}>
           <textarea
-            class="textarea mono-input"
+            class="textarea mono-input file-editor-textarea"
             rows={20}
             value={editContent()}
             onInput={(e) => setEditContent(e.currentTarget.value)}
+            onWheel={(e) => e.stopPropagation()}
             aria-label="File content"
             spellcheck={false}
           />

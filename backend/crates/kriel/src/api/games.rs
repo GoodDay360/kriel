@@ -58,6 +58,8 @@ pub struct ModAutoUpdate {
 pub struct HorizonUpdateRequest {
     #[serde(default)]
     pub version: Option<String>,
+    #[serde(default)]
+    pub release: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -218,7 +220,7 @@ async fn update_horizon(
     ApiJson(req): ApiJson<HorizonUpdateRequest>,
 ) -> Result<Json<GameServerDetail>, ApiError> {
     require_manage_services(&auth)?;
-    Ok(Json(game::start_horizon_update(&state, &id, &auth.actor, req.version).await?))
+    Ok(Json(game::start_horizon_update(&state, &id, &auth.actor, req.version, req.release).await?))
 }
 
 async fn send_console(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx, ApiJson(req): ApiJson<ConsoleCommand>) -> Result<Json<serde_json::Value>, ApiError> {
