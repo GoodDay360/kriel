@@ -1010,6 +1010,18 @@ pub struct McVersionsResponse {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct EasyHorizonVersionInfo {
+    pub version: String,
+    pub latest_release: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct EasyHorizonVersionsResponse {
+    pub versions: Vec<EasyHorizonVersionInfo>,
+    pub recommended: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct LoaderVersionInfo {
     pub version: String,
     pub stable: bool,

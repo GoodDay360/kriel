@@ -476,6 +476,16 @@ export interface McVersionsResponse {
   recommended: string | null;
 }
 
+export interface EasyHorizonVersionInfo {
+  version: string;
+  latest_release: string;
+}
+
+export interface EasyHorizonVersionsResponse {
+  versions: EasyHorizonVersionInfo[];
+  recommended: string | null;
+}
+
 export interface LoaderVersionInfo {
   version: string;
   stable: boolean;

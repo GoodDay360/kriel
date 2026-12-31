@@ -28,7 +28,7 @@ const LOADERS: LoaderOption[] = [
     letter: "H",
     badges: ["Rust server", "No Java", "armv7 Linux"],
     description:
-      "Server-only build of Horizon, rewritten in Rust. Built for Minecraft 26.4.1 with no Java. Currently runs on armv7 Linux only.",
+      "Server-only build of Horizon, rewritten in Rust. Supports multiple Minecraft versions with no Java. Currently runs on armv7 Linux only.",
   },
 ];
 

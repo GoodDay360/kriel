@@ -1,6 +1,6 @@
 import { createSignal, For, Show } from "solid-js";
 import { createMutation, createQuery, useQueryClient } from "@tanstack/solid-query";
-import { deleteGame, getMcLoaders, getMcVersions, updateGame, updateHorizonServer } from "../../lib/endpoints";
+import { deleteGame, getEasyHorizonVersions, getMcLoaders, getMcVersions, updateGame, updateHorizonServer } from "../../lib/endpoints";
 import type { GameServerDetail } from "../../lib/types";
 import { confirmDialog } from "../../lib/confirm";
 import { navigate } from "../../lib/location";
@@ -23,6 +23,12 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
     staleTime: 3_600_000,
     enabled: !isEasyHorizon(),
   }));
+  const easyVersionsQ = createQuery(() => ({
+    queryKey: ["easy-horizon-versions"],
+    queryFn: getEasyHorizonVersions,
+    staleTime: 3_600_000,
+    enabled: isEasyHorizon(),
+  }));
   const loadersQ = createQuery(() => ({
     queryKey: ["mc-loaders", mcVersion()],
     queryFn: () => getMcLoaders(mcVersion()),
@@ -30,6 +36,11 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
     enabled: !isEasyHorizon() && !!mcVersion(),
   }));
   const currentMcMissing = () => !(versionsQ.data?.versions ?? []).some((v) => v.version === mcVersion());
+  const easyVersionOptions = () => {
+    const list = easyVersionsQ.data?.versions ?? [];
+    const current = props.game.mc_version;
+    return list.some((v) => v.version === current) ? list : [{ version: current, latest_release: "current" }, ...list];
+  };
   const loaderOptions = () => {
     const list = loadersQ.data?.versions ?? [];
     const current = loaderVersion();
@@ -63,7 +74,8 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
         public_port: Number(publicPort()),
         internal_port: Number(internalPort()),
         motd: motd().trim() || "A Minecraft Server",
-        ...(isEasyHorizon() ? {} : { mc_version: mcVersion(), loader_version: loaderVersion() }),
+        mc_version: mcVersion(),
+        ...(isEasyHorizon() ? {} : { loader_version: loaderVersion() }),
       };
       return updateGame(props.game.id, payload);
     },
@@ -74,6 +86,11 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
       if (detail.install_state === "installing") {
         const label = detail.loader === "easy-horizon" ? "Easy Horizon" : `Fabric ${detail.loader_version ?? ""}`.trim();
         toast.success("Updating server", `Installing Minecraft ${detail.mc_version} with ${label}. Progress shows on this page.`);
+      } else if (detail.horizon_update?.state === "running") {
+        toast.success(
+          "Updating Easy Horizon Server",
+          detail.horizon_update.message ?? "Switching Minecraft versions. Progress shows on this page.",
+        );
       } else {
         toast.success(
           "Settings saved",
@@ -111,7 +128,7 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
     const ok = await confirmDialog({
       title: "Update Easy Horizon Server?",
       description:
-        "Kriel stops the server, runs ./horizon-server update to download the latest release and rebuild its game files, then starts the server again if it was running. This can take a few minutes.",
+        "Kriel stops the server, runs ./easy-server update to download the newest patch for this Minecraft version and rebuild its game files, then starts the server again if it was running. This can take a few minutes. To move to another Minecraft version, change it in Server settings.",
       confirmLabel: "Update server",
       danger: true,
     });
@@ -183,7 +200,7 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
 
   const launchPreview = () => {
     if (isEasyHorizon()) {
-      return `bash horizon-server start --name server --accept-eula --port ${internalPort()}`;
+      return `bash easy-server start --name server --accept-eula --port ${internalPort()}`;
     }
     const m = Number(memory()) || 0;
     const x = Number(xms()) || 0;
@@ -233,9 +250,28 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
                 <Field
                   label="Minecraft version"
                   for="gs-mc-version"
-                  hint="Easy Horizon Server is built for Minecraft 26.4.1; changing versions is not supported yet."
+                  hint={
+                    easyVersionsQ.isError
+                      ? "Could not load Easy Horizon versions; the current version stays selected."
+                      : "Switch Minecraft versions from the Easy Horizon releases. On save Kriel stops the server, backs up worlds, installs the new version and starts it again. Downgrades are refused."
+                  }
                 >
-                  <input id="gs-mc-version" class="input mono-input" value={props.game.mc_version} disabled />
+                  <select
+                    id="gs-mc-version"
+                    class="select"
+                    value={mcVersion()}
+                    onChange={(e) => setMcVersion(e.currentTarget.value)}
+                  >
+                    <For each={easyVersionOptions()}>
+                      {(v) => (
+                        <option value={v.version}>
+                          {v.version} · {v.latest_release}
+                          {v.version === props.game.mc_version ? " (current)" : ""}
+                          {v.version === easyVersionsQ.data?.recommended && v.version !== props.game.mc_version ? " (latest)" : ""}
+                        </option>
+                      )}
+                    </For>
+                  </select>
                 </Field>
               }
             >
@@ -394,8 +430,9 @@ export function GameSettingsTab(props: { game: GameServerDetail; onChanged: () =
                     </Show>
                   </div>
                   <div class="hint mt-0.5">
-                    Runs <code class="mono">./horizon-server update</code> to download the latest release and rebuild its game files. The
-                    server stops first and starts again automatically if it was running.
+                    Runs <code class="mono">./easy-server update</code> to download the newest patch for this Minecraft version and
+                    rebuild its game files. The server stops first and starts again automatically if it was running. Change the
+                    Minecraft version in Server settings to move to another version.
                   </div>
                 </div>
                 <Show when={can("can_manage_services")}>

@@ -1,6 +1,6 @@
 import { createSignal, For, onCleanup, Show } from "solid-js";
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
-import { createGame, getGameMeta, getMcVersions } from "../lib/endpoints";
+import { createGame, getEasyHorizonVersions, getGameMeta, getMcVersions } from "../lib/endpoints";
 import { errorMessage } from "../lib/api";
 import { navigate } from "../lib/location";
 import { toast, toastError } from "../lib/toast";
@@ -10,8 +10,6 @@ import { Icon } from "../components/icons";
 import { Button, Card, Field } from "../components/ui";
 import { isValidAppName, publicPortWarning, validPort } from "../lib/format";
 import { meta } from "../lib/session";
-
-const EASY_HORIZON_MC_VERSION = "26.4.1";
 
 export function GameInstallPage(props: { game?: string; loader?: string }): any {
   const qc = useQueryClient();
@@ -23,6 +21,12 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
     queryFn: getMcVersions,
     staleTime: 3600000,
     enabled: !isEasyHorizon(),
+  }));
+  const easyVersionsQ = createQuery(() => ({
+    queryKey: ["easy-horizon-versions"],
+    queryFn: getEasyHorizonVersions,
+    staleTime: 3600000,
+    enabled: isEasyHorizon(),
   }));
 
   const [name, setName] = createSignal("");
@@ -54,10 +58,16 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
     setRootFilter("");
   };
   const versions = () => versionsQ.data?.versions ?? [];
+  const easyVersions = () => easyVersionsQ.data?.versions ?? [];
+  const versionList = () => (isEasyHorizon() ? easyVersions() : versions());
+  const versionsLoading = () => (isEasyHorizon() ? easyVersionsQ.isPending : versionsQ.isPending);
+  const versionsErrored = () => (isEasyHorizon() ? easyVersionsQ.isError : versionsQ.isError);
+  const versionsError = () => (isEasyHorizon() ? easyVersionsQ.error : versionsQ.error);
   const effectiveVersion = () =>
-    isEasyHorizon()
-      ? EASY_HORIZON_MC_VERSION
-      : mcVersion() || versionsQ.data?.recommended || versions()[0]?.version || "";
+    mcVersion() ||
+    (isEasyHorizon() ? easyVersionsQ.data?.recommended : versionsQ.data?.recommended) ||
+    versionList()[0]?.version ||
+    "";
   const selectedVersion = () => versions().find((v) => v.version === effectiveVersion());
   const portRange = () => meta()?.defaults.public_port_range ?? [1, 65535] as [number, number];
 
@@ -127,17 +137,25 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
         title={`Install ${isEasyHorizon() ? "Easy Horizon" : "Minecraft Fabric"}`}
         subtitle={
           isEasyHorizon()
-            ? "Minecraft 26.4.1 with the Rust-based Easy Horizon server. Works on armv7 Linux only right now."
+            ? `Minecraft ${effectiveVersion() || "version"} with the Rust-based Easy Horizon server. Works on armv7 Linux only right now.`
             : "Pick a Minecraft version. Kriel installs Java, Fabric and the server files, then starts the server."
         }
       />
 
-      <Show when={metaQ.isError || (!isEasyHorizon() && versionsQ.isError)}>
+      <Show when={metaQ.isError || versionsErrored()}>
         <div class="callout callout-danger mb-3" role="alert">
           <Icon name="alert" size={15} class="mt-0.5 shrink-0" />
           <div class="flex flex-col gap-1">
-            <span>{errorMessage(metaQ.error ?? versionsQ.error)}</span>
-            <button type="button" class="btn-link text-left text-[12.5px]" onClick={() => { void metaQ.refetch(); if (!isEasyHorizon()) void versionsQ.refetch(); }}>
+            <span>{errorMessage(metaQ.error ?? versionsError())}</span>
+            <button
+              type="button"
+              class="btn-link text-left text-[12.5px]"
+              onClick={() => {
+                void metaQ.refetch();
+                if (isEasyHorizon()) void easyVersionsQ.refetch();
+                else void versionsQ.refetch();
+              }}
+            >
               Try again
             </button>
           </div>
@@ -159,8 +177,30 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
             <Show
               when={!isEasyHorizon()}
               fallback={
-                <Field label="Minecraft version" for="g-version" required error={touched() ? errors().version ?? null : null} hint="Easy Horizon Server is built for Minecraft 26.4.1.">
-                  <input id="g-version" class="input mono-input" value={EASY_HORIZON_MC_VERSION} disabled />
+                <Field
+                  label="Minecraft version"
+                  for="g-version"
+                  required
+                  error={touched() ? errors().version ?? null : null}
+                  hint="Minecraft versions with a published Easy Horizon Server release."
+                >
+                  <select
+                    id="g-version"
+                    class="select"
+                    value={effectiveVersion()}
+                    disabled={easyVersionsQ.isPending || easyVersions().length === 0}
+                    onChange={(e) => setMcVersion(e.currentTarget.value)}
+                  >
+                    <Show when={easyVersions().length === 0}>
+                      <option value="">{easyVersionsQ.isPending ? "Loading versions…" : "No versions available"}</option>
+                    </Show>
+                    {easyVersions().map((v) => (
+                      <option value={v.version}>
+                        {v.version} · {v.latest_release}
+                        {v.version === easyVersionsQ.data?.recommended ? " (latest)" : ""}
+                      </option>
+                    ))}
+                  </select>
                 </Field>
               }
             >
@@ -344,8 +384,8 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
                     </>
                   }
                 >
-                  Runtime: <strong>Rust (no Java)</strong>. Kriel downloads the latest Easy Horizon Server release and Minecraft{" "}
-                  {EASY_HORIZON_MC_VERSION} game files, then prepares the server on this machine ({metaQ.data?.platform ?? "?"}/{metaQ.data?.arch ?? "?"}).
+                  Runtime: <strong>Rust (no Java)</strong>. Kriel downloads the Easy Horizon Server release for Minecraft{" "}
+                  {effectiveVersion() || "?"} and that version's game files, then prepares the server on this machine ({metaQ.data?.platform ?? "?"}/{metaQ.data?.arch ?? "?"}).
                   Easy Horizon currently supports armv7 Linux only.
                 </Show>
               </div>
@@ -387,7 +427,7 @@ export function GameInstallPage(props: { game?: string; loader?: string }): any 
               variant="primary"
               icon="rocket"
               loading={submitting()}
-              disabled={submitting() || metaQ.isPending || (!isEasyHorizon() && versions().length === 0) || !effectiveRoot()}
+              disabled={submitting() || metaQ.isPending || versionsLoading() || versionList().length === 0 || !effectiveRoot()}
               onClick={() => void submit()}
             >
               Install server

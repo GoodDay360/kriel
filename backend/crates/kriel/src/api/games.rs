@@ -54,11 +54,18 @@ pub struct ModAutoUpdate {
     pub auto_update: bool,
 }
 
+#[derive(Deserialize, Default)]
+pub struct HorizonUpdateRequest {
+    #[serde(default)]
+    pub version: Option<String>,
+}
+
 pub fn routes() -> Router<Arc<ServerState>> {
     Router::new()
         .route("/games/meta", get(game_meta))
         .route("/games/minecraft/versions", get(mc_versions))
         .route("/games/minecraft/versions/{version}/loaders", get(mc_loaders))
+        .route("/games/easy-horizon/versions", get(easy_horizon_versions))
         .route("/games", get(list_games).post(create_game))
         .route("/games/{id}", get(get_game).patch(update_game).delete(delete_game))
         .route("/games/{id}/start", post(start_game))
@@ -99,6 +106,11 @@ async fn mc_versions(State(_state): State<Arc<ServerState>>, auth: AuthCtx) -> R
 async fn mc_loaders(State(_state): State<Arc<ServerState>>, Path(version): Path<String>, auth: AuthCtx) -> Result<Json<LoaderVersionsResponse>, ApiError> {
     require_admin(&auth)?;
     Ok(Json(game::loader_versions(&version).await?))
+}
+
+async fn easy_horizon_versions(State(_state): State<Arc<ServerState>>, auth: AuthCtx) -> Result<Json<EasyHorizonVersionsResponse>, ApiError> {
+    require_admin(&auth)?;
+    Ok(Json(game::easy_horizon_versions().await?))
 }
 
 async fn list_games(State(state): State<Arc<ServerState>>, auth: AuthCtx) -> Result<Json<Vec<GameServerSummary>>, ApiError> {
@@ -189,9 +201,14 @@ async fn kill_game(State(state): State<Arc<ServerState>>, Path(id): Path<String>
     Ok(Json(game::detail(&state, &id)?))
 }
 
-async fn update_horizon(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx) -> Result<Json<GameServerDetail>, ApiError> {
+async fn update_horizon(
+    State(state): State<Arc<ServerState>>,
+    Path(id): Path<String>,
+    auth: AuthCtx,
+    ApiJson(req): ApiJson<HorizonUpdateRequest>,
+) -> Result<Json<GameServerDetail>, ApiError> {
     require_manage_services(&auth)?;
-    Ok(Json(game::start_horizon_update(&state, &id, &auth.actor).await?))
+    Ok(Json(game::start_horizon_update(&state, &id, &auth.actor, req.version).await?))
 }
 
 async fn send_console(State(state): State<Arc<ServerState>>, Path(id): Path<String>, auth: AuthCtx, ApiJson(req): ApiJson<ConsoleCommand>) -> Result<Json<serde_json::Value>, ApiError> {

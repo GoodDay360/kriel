@@ -25,10 +25,13 @@ use crate::urlfetch;
 pub const GAME_MINECRAFT: &str = "minecraft";
 pub const LOADER_FABRIC: &str = "fabric";
 pub const LOADER_EASY_HORIZON: &str = "easy-horizon";
-pub const EASY_HORIZON_MC_VERSION: &str = "26.4.1";
 const EASY_HORIZON_SERVER_NAME: &str = "server";
-const EASY_HORIZON_SCRIPT_URL: &str = "https://raw.githubusercontent.com/GoodDay360/easy-horizon-server/main/horizon-server";
+const EASY_HORIZON_SCRIPT: &str = "easy-server";
+const EASY_HORIZON_SCRIPT_URL: &str = "https://raw.githubusercontent.com/GoodDay360/easy-horizon-server/main/easy-server";
 const EASY_HORIZON_SCRIPT_MAX: u64 = 2 * 1024 * 1024;
+const EASY_HORIZON_DATA_DIR: &str = "easy-server-data";
+const EASY_HORIZON_LEGACY_DATA_DIR: &str = "horizon-server-data";
+const EASY_HORIZON_RELEASES_URL: &str = "https://api.github.com/repos/GoodDay360/easy-horizon-server/releases?per_page=100";
 const EASY_HORIZON_INSTALL_TIMEOUT_SECS: u64 = 30 * 60;
 const MAX_JAVA_DOWNLOAD: u64 = 768 * 1024 * 1024;
 const FABRIC_INSTALL_TIMEOUT_SECS: u64 = 15 * 60;
@@ -36,6 +39,7 @@ const MAX_JSON_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_INSTALL_OUTPUT_LINES: usize = 80;
 
 static MC_VERSIONS_CACHE: Mutex<Option<(i64, Vec<McVersionInfo>, Option<String>)>> = Mutex::new(None);
+static EASY_HORIZON_VERSIONS_CACHE: Mutex<Option<(i64, EasyHorizonVersionsResponse)>> = Mutex::new(None);
 static HORIZON_UPDATES: Mutex<Option<HashMap<String, HorizonUpdateStatus>>> = Mutex::new(None);
 
 fn horizon_update_status(app_id: &str) -> Option<HorizonUpdateStatus> {
@@ -138,8 +142,18 @@ pub fn easy_horizon_supported() -> bool {
     std::env::consts::OS == "linux" && std::env::consts::ARCH == "arm"
 }
 
+/// Data folder used by the Easy Horizon script. New installs use easy-server-data; existing
+/// installs made before the script rename keep using horizon-server-data, matching the script.
 pub fn easy_horizon_data_dir(server_dir: &Path) -> PathBuf {
-    server_dir.join("horizon-server-data")
+    let current = server_dir.join(EASY_HORIZON_DATA_DIR);
+    if current.exists() {
+        return current;
+    }
+    let legacy = server_dir.join(EASY_HORIZON_LEGACY_DATA_DIR);
+    if legacy.exists() {
+        return legacy;
+    }
+    current
 }
 
 pub fn easy_horizon_server_dir(server_dir: &Path) -> PathBuf {
@@ -147,11 +161,11 @@ pub fn easy_horizon_server_dir(server_dir: &Path) -> PathBuf {
 }
 
 pub fn build_easy_horizon_args() -> String {
-    format!("horizon-server start --name {EASY_HORIZON_SERVER_NAME} --accept-eula --port {{port}}")
+    format!("easy-server start --name {EASY_HORIZON_SERVER_NAME} --accept-eula --port {{port}}")
 }
 
 /// Folder that holds the world folders: the server folder for Fabric, or the Easy Horizon
-/// server's own folder under horizon-server-data/servers/server.
+/// server's own folder under easy-server-data (or horizon-server-data for older servers).
 pub fn game_world_root(game: &GameRecord, server_dir: &Path) -> PathBuf {
     if game.loader == LOADER_EASY_HORIZON {
         easy_horizon_server_dir(server_dir)
@@ -587,6 +601,91 @@ pub async fn mc_versions() -> Result<McVersionsResponse, ApiError> {
         *guard = Some((now, versions.clone(), recommended.clone()));
     }
     Ok(McVersionsResponse { versions, recommended })
+}
+
+fn easy_horizon_version_key(v: &str) -> String {
+    let mut key = String::new();
+    for part in v.split(|c: char| !c.is_ascii_digit()) {
+        if !part.is_empty() {
+            if let Ok(n) = part.parse::<u64>() {
+                key.push_str(&format!("{n:08}"));
+            }
+        }
+    }
+    key
+}
+
+/// Parses the published release tags used by Easy Horizon Server. Legacy server@1.0.N tags
+/// are Minecraft 26.4.1 and sort below its first server@26.4.1-pN patch.
+fn parse_easy_horizon_tag(tag: &str) -> Option<(String, u64)> {
+    if let Some(rest) = tag.strip_prefix("server@1.0.") {
+        if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+            let n = rest.parse::<u64>().ok()?;
+            return Some(("26.4.1".to_string(), n));
+        }
+    }
+    let rest = tag.strip_prefix("server@")?;
+    let (version, patch) = rest.rsplit_once("-p")?;
+    if version.is_empty()
+        || !version.starts_with(|c: char| c.is_ascii_digit())
+        || !version.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        || patch.is_empty()
+        || !patch.chars().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let n = patch.parse::<u64>().ok()?;
+    Some((version.to_string(), 1000 + n))
+}
+
+fn parse_easy_horizon_releases(value: &Value) -> EasyHorizonVersionsResponse {
+    let mut latest: HashMap<String, (u64, String)> = HashMap::new();
+    if let Some(releases) = value.as_array() {
+        for release in releases {
+            if release.get("draft").and_then(|v| v.as_bool()).unwrap_or(false) {
+                continue;
+            }
+            let Some(tag) = release.get("tag_name").and_then(|v| v.as_str()) else { continue };
+            let Some((version, rank)) = parse_easy_horizon_tag(tag) else { continue };
+            match latest.get(&version) {
+                Some((best_rank, _)) if *best_rank >= rank => {}
+                _ => {
+                    latest.insert(version, (rank, tag.to_string()));
+                }
+            }
+        }
+    }
+    let mut rows: Vec<(String, String, String)> = latest
+        .into_iter()
+        .map(|(version, (_, tag))| (easy_horizon_version_key(&version), version, tag))
+        .collect();
+    rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    let versions: Vec<EasyHorizonVersionInfo> = rows
+        .into_iter()
+        .map(|(_, version, latest_release)| EasyHorizonVersionInfo { version, latest_release })
+        .collect();
+    let recommended = versions.first().map(|v| v.version.clone());
+    EasyHorizonVersionsResponse { versions, recommended }
+}
+
+pub async fn easy_horizon_versions() -> Result<EasyHorizonVersionsResponse, ApiError> {
+    let now = now_ms();
+    if let Ok(guard) = EASY_HORIZON_VERSIONS_CACHE.lock() {
+        if let Some((at, cached)) = guard.as_ref() {
+            if now - *at < 3_600_000 {
+                return Ok(cached.clone());
+            }
+        }
+    }
+    let body = get_json(EASY_HORIZON_RELEASES_URL).await?;
+    let result = parse_easy_horizon_releases(&body);
+    if result.versions.is_empty() {
+        return Err(ApiError::internal("Easy Horizon Server has no published server release yet"));
+    }
+    if let Ok(mut guard) = EASY_HORIZON_VERSIONS_CACHE.lock() {
+        *guard = Some((now, result.clone()));
+    }
+    Ok(result)
 }
 
 async fn mojang_java_major(mc_version: &str) -> Option<u32> {
@@ -1035,6 +1134,21 @@ fn exit_code_label(output: &std::process::Output) -> String {
     output.status.code().map(|c| c.to_string()).unwrap_or_else(|| "signal".into())
 }
 
+async fn download_easy_horizon_script(server_dir: &Path) -> Result<PathBuf, ApiError> {
+    let script_path = server_dir.join(EASY_HORIZON_SCRIPT);
+    let tmp = server_dir.join(format!(".{}-{}.tmp", EASY_HORIZON_SCRIPT, random_id("dl")));
+    if let Err(e) = urlfetch::fetch_url_to_file_public_https(EASY_HORIZON_SCRIPT_URL, &tmp, EASY_HORIZON_SCRIPT_MAX).await {
+        let _ = fs::remove_file(&tmp);
+        return Err(ApiError::internal(format!("Easy Horizon launcher download failed: {}", e.message)));
+    }
+    if let Err(e) = fs::rename(&tmp, &script_path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(ApiError::internal(format!("cannot store Easy Horizon launcher: {e}")));
+    }
+    platform::make_executable(&script_path).map_err(|e| ApiError::internal(format!("cannot make Easy Horizon launcher executable: {e}")))?;
+    Ok(script_path)
+}
+
 async fn install_easy_horizon_inner(
     state: &Arc<ServerState>,
     app_id: &str,
@@ -1053,18 +1167,8 @@ async fn install_easy_horizon_inner(
     log_line(state, app_id, format!("Preparing Minecraft {} Easy Horizon Server (Rust, no Java)", game.mc_version));
     state.db.game_set_install(app_id, "installing", None, None, None, None)?;
 
-    let script_path = server_dir.join("horizon-server");
     log_line(state, app_id, "Downloading Easy Horizon Server launcher...");
-    let tmp = server_dir.join(format!(".horizon-server-{}.tmp", random_id("dl")));
-    if let Err(e) = urlfetch::fetch_url_to_file_public_https(EASY_HORIZON_SCRIPT_URL, &tmp, EASY_HORIZON_SCRIPT_MAX).await {
-        let _ = fs::remove_file(&tmp);
-        return Err(ApiError::internal(format!("Easy Horizon launcher download failed: {}", e.message)));
-    }
-    if let Err(e) = fs::rename(&tmp, &script_path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(ApiError::internal(format!("cannot store Easy Horizon launcher: {e}")));
-    }
-    platform::make_executable(&script_path).map_err(|e| ApiError::internal(format!("cannot make Easy Horizon launcher executable: {e}")))?;
+    let script_path = download_easy_horizon_script(server_dir).await?;
     if state.db.get_app(app_id)?.is_none() {
         return Err(ApiError::not_found("game server was deleted during install"));
     }
@@ -1072,11 +1176,16 @@ async fn install_easy_horizon_inner(
     log_line(
         state,
         app_id,
-        "Running Easy Horizon setup (downloads the release build, Minecraft client files and prepares the server)...",
+        format!(
+            "Running Easy Horizon setup for Minecraft {} (downloads the release build, Minecraft client files and prepares the server)...",
+            game.mc_version
+        ),
     );
     let mut cmd = tokio::process::Command::new("bash");
     cmd.arg(&script_path)
         .arg("setup")
+        .arg("--version")
+        .arg(&game.mc_version)
         .arg("--name")
         .arg(EASY_HORIZON_SERVER_NAME)
         .arg("--accept-eula")
@@ -1374,7 +1483,12 @@ pub fn detail(state: &ServerState, app_id: &str) -> Result<GameServerDetail, Api
     })
 }
 
-pub async fn start_horizon_update(state: &Arc<ServerState>, app_id: &str, actor: &str) -> Result<GameServerDetail, ApiError> {
+pub async fn start_horizon_update(
+    state: &Arc<ServerState>,
+    app_id: &str,
+    actor: &str,
+    target_version: Option<String>,
+) -> Result<GameServerDetail, ApiError> {
     let game = state.db.get_game(app_id)?.ok_or_else(|| ApiError::not_found("game server not found"))?;
     let app = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("game server app not found"))?;
     if game.loader != LOADER_EASY_HORIZON {
@@ -1386,33 +1500,53 @@ pub async fn start_horizon_update(state: &Arc<ServerState>, app_id: &str, actor:
     if horizon_update_status(app_id).map(|s| s.state == "running").unwrap_or(false) {
         return Err(ApiError::conflict("an Easy Horizon Server update is already running"));
     }
-    let script = Path::new(&game.server_dir).join("horizon-server");
-    if !script.is_file() {
-        return Err(ApiError::validation("Easy Horizon launcher was not found in the server folder; reinstall the server to repair it"));
-    }
+    let target_version = match target_version.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        Some(v) => {
+            let v = validate_mc_version(v)?;
+            let available = easy_horizon_versions().await?;
+            if !available.versions.iter().any(|item| item.version == v) {
+                let list: Vec<&str> = available.versions.iter().map(|item| item.version.as_str()).collect();
+                return Err(ApiError::validation(format!(
+                    "Easy Horizon Server has no release for Minecraft {v}; available versions: {}",
+                    list.join(", ")
+                )));
+            }
+            Some(v)
+        }
+        None => None,
+    };
+    let changing_version = target_version.as_deref().map(|v| v != game.mc_version).unwrap_or(false);
     let now = now_ms();
+    let start_message = match target_version.as_deref() {
+        Some(v) if changing_version => format!("Updating Easy Horizon Server to Minecraft {v}..."),
+        _ => "Updating Easy Horizon Server...".to_string(),
+    };
     set_horizon_update_status(
         app_id,
         HorizonUpdateStatus {
             state: "running".into(),
-            message: Some("Updating Easy Horizon Server...".into()),
+            message: Some(start_message),
             started_at: now,
             finished_at: None,
         },
     );
-    state.audit(actor, "game.horizon_update_started", &app.name, &format!("id={app_id}"));
+    let audit_detail = match target_version.as_deref() {
+        Some(v) if changing_version => format!("id={app_id} from_minecraft={} to_minecraft={v}", game.mc_version),
+        _ => format!("id={app_id} minecraft={}", game.mc_version),
+    };
+    state.audit(actor, "game.horizon_update_started", &app.name, &audit_detail);
     let st = Arc::clone(state);
     let id = app_id.to_string();
     let actor_owned = actor.to_string();
     tokio::spawn(async move {
-        run_horizon_update(st, id, actor_owned).await;
+        run_horizon_update(st, id, actor_owned, target_version).await;
     });
     detail(state, app_id)
 }
 
-async fn run_horizon_update(state: Arc<ServerState>, app_id: String, actor: String) {
+async fn run_horizon_update(state: Arc<ServerState>, app_id: String, actor: String, target_version: Option<String>) {
     let started_at = horizon_update_status(&app_id).map(|s| s.started_at).unwrap_or_else(now_ms);
-    let result = run_horizon_update_inner(&state, &app_id).await;
+    let result = run_horizon_update_inner(&state, &app_id, target_version).await;
     let now = now_ms();
     let (state_name, message) = match result {
         Ok(msg) => {
@@ -1442,14 +1576,10 @@ async fn run_horizon_update(state: Arc<ServerState>, app_id: String, actor: Stri
     }
 }
 
-async fn run_horizon_update_inner(state: &Arc<ServerState>, app_id: &str) -> Result<String, ApiError> {
+async fn run_horizon_update_inner(state: &Arc<ServerState>, app_id: &str, target_version: Option<String>) -> Result<String, ApiError> {
     let game = state.db.get_game(app_id)?.ok_or_else(|| ApiError::not_found("game server not found"))?;
     let app = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("game server app not found"))?;
     let server_dir = PathBuf::from(&game.server_dir);
-    let script = server_dir.join("horizon-server");
-    if !script.is_file() {
-        return Err(ApiError::validation("Easy Horizon launcher was not found in the server folder; reinstall the server to repair it"));
-    }
     let live = state.manager.runtime_status(app_id);
     let was_running = app.desired_state == DesiredState::Running
         || matches!(live.state, AppState::Starting | AppState::Running | AppState::Healthy | AppState::Unhealthy);
@@ -1459,7 +1589,28 @@ async fn run_horizon_update_inner(state: &Arc<ServerState>, app_id: &str) -> Res
     if state.db.get_app(app_id)?.is_none() {
         return Err(ApiError::not_found("game server was deleted during update"));
     }
-    log_line(state, app_id, "Updating Easy Horizon Server (downloads the latest release and rebuilds its game files)...");
+    let target_label = target_version.as_deref().unwrap_or(&game.mc_version);
+    if target_version.as_deref().map(|v| v != game.mc_version).unwrap_or(false) {
+        log_line(
+            state,
+            app_id,
+            format!(
+                "Updating Easy Horizon Server to Minecraft {} (backs up worlds, installs the release and rebuilds game files)...",
+                target_label
+            ),
+        );
+    } else {
+        log_line(
+            state,
+            app_id,
+            format!(
+                "Updating Easy Horizon Server for Minecraft {} (downloads the newest patch and rebuilds game files)...",
+                target_label
+            ),
+        );
+    }
+    log_line(state, app_id, "Downloading Easy Horizon Server launcher...");
+    let script = download_easy_horizon_script(&server_dir).await?;
     let mut cmd = tokio::process::Command::new("bash");
     cmd.arg(&script)
         .arg("update")
@@ -1467,8 +1618,11 @@ async fn run_horizon_update_inner(state: &Arc<ServerState>, app_id: &str) -> Res
         .arg(EASY_HORIZON_SERVER_NAME)
         .arg("--accept-eula")
         .arg("--port")
-        .arg(app.internal_port.to_string())
-        .current_dir(&server_dir)
+        .arg(app.internal_port.to_string());
+    if let Some(v) = target_version.as_deref() {
+        cmd.arg("--version").arg(v);
+    }
+    cmd.current_dir(&server_dir)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
@@ -1488,22 +1642,46 @@ async fn run_horizon_update_inner(state: &Arc<ServerState>, app_id: &str) -> Res
     if state.db.get_app(app_id)?.is_none() {
         return Err(ApiError::not_found("game server was deleted during update"));
     }
+    let version_file = easy_horizon_data_dir(&server_dir).join("minecraft-version");
+    let installed_version = fs::read_to_string(&version_file)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| target_version.clone())
+        .unwrap_or_else(|| game.mc_version.clone());
+    let mut updated_app = state.db.get_app(app_id)?.ok_or_else(|| ApiError::not_found("game server app not found"))?;
+    let new_args = build_easy_horizon_args();
+    let app_changed = updated_app.args_template != new_args || updated_app.command.as_deref() != Some("bash");
+    if app_changed {
+        updated_app.command = Some("bash".into());
+        updated_app.args_template = new_args;
+        updated_app.working_dir = Some(server_dir.display().to_string());
+        state.db.update_app(&updated_app)?;
+    }
+    let mut updated_game = state.db.get_game(app_id)?.ok_or_else(|| ApiError::not_found("game server not found"))?;
+    if updated_game.mc_version != installed_version {
+        updated_game.mc_version = installed_version.clone();
+        updated_game.updated_at = now_ms();
+        state.db.update_game(&updated_game)?;
+    }
     if was_running {
-        log_line(state, app_id, "Update complete. Restarting Easy Horizon Server...");
+        log_line(state, app_id, format!("Update complete for Minecraft {installed_version}. Restarting Easy Horizon Server..."));
         match state.manager.start_app(app_id).await {
             Ok(()) => {
-                log_line(state, app_id, "Updated and restarted Easy Horizon Server.");
-                Ok("Updated and restarted Easy Horizon Server.".into())
+                let message = format!("Updated to Minecraft {installed_version} and restarted Easy Horizon Server.");
+                log_line(state, app_id, &message);
+                Ok(message)
             }
             Err(e) => {
-                let message = format!("Easy Horizon Server was updated, but could not start again: {}", e.message);
+                let message = format!("Easy Horizon Server was updated to Minecraft {installed_version}, but could not start again: {}", e.message);
                 log_line(state, app_id, &message);
                 Err(ApiError::internal(message))
             }
         }
     } else {
-        log_line(state, app_id, "Update complete. Server is stopped.");
-        Ok("Updated. Start the server to use the new build.".into())
+        let message = format!("Updated to Minecraft {installed_version}. Start the server to use the new build.");
+        log_line(state, app_id, &message);
+        Ok(message)
     }
 }
 
@@ -1534,9 +1712,12 @@ pub async fn create(state: &Arc<ServerState>, req: GameCreate, actor: &str) -> R
                 std::env::consts::ARCH
             )));
         }
-        if mc_version != EASY_HORIZON_MC_VERSION {
+        let available = easy_horizon_versions().await?;
+        if !available.versions.iter().any(|item| item.version == mc_version) {
+            let list: Vec<&str> = available.versions.iter().map(|item| item.version.as_str()).collect();
             return Err(ApiError::validation(format!(
-                "Easy Horizon Server supports Minecraft {EASY_HORIZON_MC_VERSION} only"
+                "Easy Horizon Server has no release for Minecraft {mc_version}; available versions: {}",
+                list.join(", ")
             )));
         }
     }
@@ -1696,14 +1877,27 @@ pub async fn update(state: &Arc<ServerState>, app_id: &str, upd: GameUpdate, act
     let is_easy_horizon = old_game.loader == LOADER_EASY_HORIZON;
     let loader_requested = upd.loader_version.is_some();
     let requested_loader = upd.loader_version.as_deref().map(str::trim).unwrap_or("");
+    let mut easy_horizon_target: Option<String> = None;
     if is_easy_horizon {
-        if mc_changed {
-            return Err(ApiError::validation(format!(
-                "Easy Horizon Server supports Minecraft {EASY_HORIZON_MC_VERSION} only and cannot switch versions"
-            )));
-        }
         if loader_requested && !requested_loader.is_empty() {
             return Err(ApiError::validation("Easy Horizon Server does not use a Fabric loader version"));
+        }
+        if mc_changed {
+            if old_game.install_state != "ready" {
+                return Err(ApiError::validation("server must finish installing before changing versions"));
+            }
+            if horizon_update_status(app_id).map(|s| s.state == "running").unwrap_or(false) {
+                return Err(ApiError::conflict("an Easy Horizon Server update is already running"));
+            }
+            let available = easy_horizon_versions().await?;
+            if !available.versions.iter().any(|item| item.version == target_mc) {
+                let list: Vec<&str> = available.versions.iter().map(|item| item.version.as_str()).collect();
+                return Err(ApiError::validation(format!(
+                    "Easy Horizon Server has no release for Minecraft {target_mc}; available versions: {}",
+                    list.join(", ")
+                )));
+            }
+            easy_horizon_target = Some(target_mc.clone());
         }
     } else if loader_requested && !requested_loader.is_empty() {
         validate_loader_version(requested_loader)?;
@@ -1890,7 +2084,7 @@ pub async fn update(state: &Arc<ServerState>, app_id: &str, upd: GameUpdate, act
             new_name,
             &format!("id={app_id} from={} to={new_name} dir={}", old_app.name, new_dir.display()),
         );
-        if was_running && !version_change {
+        if was_running && !version_change && easy_horizon_target.is_none() {
             if let Err(e) = state.manager.start_app(app_id).await {
                 return Err(ApiError::internal(format!(
                     "Server renamed to {new_name}, but it could not be started again: {}",
@@ -1937,6 +2131,9 @@ pub async fn update(state: &Arc<ServerState>, app_id: &str, upd: GameUpdate, act
             game.memory_mb, game.backup_enabled, game.backup_interval_hours, game.backup_count
         ),
     );
+    if let Some(target) = easy_horizon_target {
+        return start_horizon_update(state, app_id, actor, Some(target)).await;
+    }
     detail(state, app_id)
 }
 
@@ -2093,6 +2290,47 @@ mod tests {
         assert_eq!(validate_server_software(" Fabric ").unwrap(), LOADER_FABRIC);
         assert_eq!(validate_server_software("easy-horizon").unwrap(), LOADER_EASY_HORIZON);
         assert!(validate_server_software("paper").is_err());
+    }
+
+    #[test]
+    fn parses_easy_horizon_releases_and_picks_latest_patch() {
+        let value = serde_json::json!([
+            {"tag_name": "server@1.0.2", "draft": false},
+            {"tag_name": "server@26.4.1-p2", "draft": false},
+            {"tag_name": "server@26.4.1-p10", "draft": true},
+            {"tag_name": "server@26.4.1-p9", "draft": false},
+            {"tag_name": "server@27.0.0-p1", "draft": false},
+            {"tag_name": "server@26.4.1-p1", "draft": false},
+            {"tag_name": "other", "draft": false}
+        ]);
+        let parsed = parse_easy_horizon_releases(&value);
+        assert_eq!(parsed.recommended.as_deref(), Some("27.0.0"));
+        let versions: Vec<(&str, &str)> = parsed
+            .versions
+            .iter()
+            .map(|v| (v.version.as_str(), v.latest_release.as_str()))
+            .collect();
+        assert_eq!(
+            versions,
+            vec![("27.0.0", "server@27.0.0-p1"), ("26.4.1", "server@26.4.1-p9")]
+        );
+        let legacy = parse_easy_horizon_releases(&serde_json::json!([
+            {"tag_name": "server@1.0.1", "draft": false},
+            {"tag_name": "server@26.4.1-p1", "draft": false}
+        ]));
+        assert_eq!(legacy.versions[0].latest_release, "server@26.4.1-p1");
+    }
+
+    #[test]
+    fn easy_horizon_data_dir_supports_legacy_and_new_layouts() {
+        let root = std::env::temp_dir().join(format!("kriel-eh-{}", random_id("test")));
+        fs::create_dir_all(&root).unwrap();
+        assert_eq!(easy_horizon_data_dir(&root), root.join("easy-server-data"));
+        fs::create_dir_all(root.join("horizon-server-data")).unwrap();
+        assert_eq!(easy_horizon_data_dir(&root), root.join("horizon-server-data"));
+        fs::create_dir_all(root.join("easy-server-data")).unwrap();
+        assert_eq!(easy_horizon_data_dir(&root), root.join("easy-server-data"));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

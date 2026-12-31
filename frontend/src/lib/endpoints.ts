@@ -12,6 +12,7 @@ import type {
   AuthResponse,
   CheckExecutableResponse,
   Deploy,
+  EasyHorizonVersionsResponse,
   EnvItemInput,
   EnvVar,
   FsListing,
@@ -157,6 +158,8 @@ export const getGameMeta = () => api.get<GameMeta>("/api/games/meta");
 export const getMcVersions = () => api.get<McVersionsResponse>("/api/games/minecraft/versions");
 export const getMcLoaders = (version: string) =>
   api.get<LoaderVersionsResponse>(`/api/games/minecraft/versions/${encodeURIComponent(version)}/loaders`);
+export const getEasyHorizonVersions = () =>
+  api.get<EasyHorizonVersionsResponse>("/api/games/easy-horizon/versions");
 export const getGames = () => api.get<GameServerSummary[]>("/api/games");
 export const getGame = (id: string) => api.get<GameServerDetail>(`/api/games/${encodeURIComponent(id)}`);
 export const createGame = (body: GameCreate) => api.post<GameServerDetail>("/api/games", body);
@@ -166,8 +169,11 @@ export const startGame = (id: string) => api.post<GameServerDetail>(`/api/games/
 export const stopGame = (id: string) => api.post<GameServerDetail>(`/api/games/${encodeURIComponent(id)}/stop`, {});
 export const restartGame = (id: string) => api.post<GameServerDetail>(`/api/games/${encodeURIComponent(id)}/restart`, {});
 export const killGame = (id: string) => api.post<GameServerDetail>(`/api/games/${encodeURIComponent(id)}/kill`, {});
-export const updateHorizonServer = (id: string) =>
-  api.post<GameServerDetail>(`/api/games/${encodeURIComponent(id)}/update-horizon`, {});
+export const updateHorizonServer = (id: string, version?: string) =>
+  api.post<GameServerDetail>(
+    `/api/games/${encodeURIComponent(id)}/update-horizon`,
+    version ? { version } : {},
+  );
 export const sendGameConsole = (id: string, command: string) =>
   api.post<Record<string, never>>(`/api/games/${encodeURIComponent(id)}/console`, { command });
 
