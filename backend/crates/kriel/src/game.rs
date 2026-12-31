@@ -1148,6 +1148,20 @@ fn exit_code_label(output: &std::process::Output) -> String {
     output.status.code().map(|c| c.to_string()).unwrap_or_else(|| "signal".into())
 }
 
+fn command_output_tail(output: &std::process::Output, max_lines: usize) -> String {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let lines: Vec<&str> = stderr
+        .lines()
+        .chain(stdout.lines())
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let start = lines.len().saturating_sub(max_lines);
+    let joined = lines[start..].join(" | ");
+    joined.chars().take(600).collect()
+}
+
 async fn download_easy_horizon_script(server_dir: &Path) -> Result<PathBuf, ApiError> {
     let script_path = server_dir.join(EASY_HORIZON_SCRIPT);
     let tmp = server_dir.join(format!(".{}-{}.tmp", EASY_HORIZON_SCRIPT, random_id("dl")));
@@ -1221,7 +1235,13 @@ async fn install_easy_horizon_inner(
     .await?;
     log_command_output(state, app_id, "easy-horizon", &output);
     if !output.status.success() {
-        return Err(ApiError::internal(format!("Easy Horizon setup exited with {}", exit_code_label(&output))));
+        let tail = command_output_tail(&output, 4);
+        let msg = if tail.is_empty() {
+            format!("Easy Horizon setup exited with {}", exit_code_label(&output))
+        } else {
+            format!("Easy Horizon setup exited with {}: {tail}", exit_code_label(&output))
+        };
+        return Err(ApiError::internal(msg));
     }
     if state.db.get_app(app_id)?.is_none() {
         return Err(ApiError::not_found("game server was deleted during install"));
@@ -1712,7 +1732,13 @@ async fn run_horizon_update_inner(
     log_command_output(state, app_id, "easy-horizon-update", &output);
     if !output.status.success() {
         restore_easy_horizon_version_file(&version_file, &original_version_file)?;
-        return Err(ApiError::internal(format!("Easy Horizon update exited with {}", exit_code_label(&output))));
+        let tail = command_output_tail(&output, 4);
+        let msg = if tail.is_empty() {
+            format!("Easy Horizon update exited with {}", exit_code_label(&output))
+        } else {
+            format!("Easy Horizon update exited with {}: {tail}", exit_code_label(&output))
+        };
+        return Err(ApiError::internal(msg));
     }
     if state.db.get_app(app_id)?.is_none() {
         return Err(ApiError::not_found("game server was deleted during update"));
